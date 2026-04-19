@@ -1,0 +1,3293 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>ECG Learning Lab — Atypical Atrial Flutter</title>
+<style>
+  :root {
+    --bg: #0d1117;
+    --panel: #161b22;
+    --border: #30363d;
+    --fg: #e6edf3;
+    --fg-dim: #8b949e;
+    --accent: #58a6ff;
+    --highlight: #ffea4d;
+    --ecg-bg: #1a0606;
+
+    --tissue-outer: #2b1b1f;
+    --tissue-inner: #3a2428;
+    --tissue-edge:  #573035;
+    --vessel: #2e4a66;
+    --vessel-edge: #5989b8;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--fg);
+    min-width: 1100px;
+  }
+  .app-shell { display: flex; min-height: 100vh; }
+  .sidebar {
+    width: 200px; flex: 0 0 200px;
+    background: #0a0d12;
+    border-right: 1px solid var(--border);
+    padding: 16px 10px;
+    position: sticky; top: 0; height: 100vh; overflow-y: auto;
+  }
+  .sidebar .brand {
+    font-size: 13px; font-weight: 700; letter-spacing: 0.4px;
+    color: var(--accent); padding: 6px 10px 14px;
+    border-bottom: 1px solid var(--border); margin-bottom: 12px;
+  }
+  .sidebar .sidebar-label {
+    font-size: 10px; letter-spacing: 0.8px; text-transform: uppercase;
+    color: var(--fg-dim); padding: 4px 10px 6px;
+  }
+  .sidebar-btn {
+    display: block; width: 100%; text-align: left;
+    background: transparent; border: 1px solid transparent;
+    color: var(--fg); padding: 9px 12px; margin-bottom: 4px;
+    border-radius: 6px; font: inherit; font-size: 13px;
+    text-decoration: none; cursor: pointer;
+    transition: background 0.15s, border-color 0.15s;
+  }
+  .sidebar-btn:hover { background: rgba(88, 166, 255, 0.08); }
+  .sidebar-btn.active {
+    background: rgba(88, 166, 255, 0.14);
+    border-color: rgba(88, 166, 255, 0.35);
+    color: var(--accent); font-weight: 600;
+  }
+  .sidebar-btn small {
+    display: block; color: var(--fg-dim);
+    font-size: 10px; margin-top: 2px; font-weight: 400;
+  }
+  .main { flex: 1; padding: 16px; min-width: 0; }
+  #zoomed-ecg-canvas {
+    width: 100%; height: 220px; display: block;
+    background: var(--ecg-bg); border-radius: 6px;
+    cursor: ew-resize;
+  }
+  .zoomed-ecg-controls {
+    display: flex; gap: 8px; align-items: center;
+    margin-top: 8px; font-size: 12px;
+    color: var(--fg-dim); flex-wrap: wrap;
+  }
+  .zoomed-ecg-controls select {
+    background: #0d1117; color: var(--fg);
+    border: 1px solid var(--border); border-radius: 4px;
+    padding: 4px 8px; font: inherit; font-size: 12px;
+  }
+  .zoomed-ecg-legend {
+    display: flex; gap: 14px; font-size: 11px;
+    color: var(--fg-dim); margin-top: 4px;
+  }
+  .zoomed-ecg-legend b { color: var(--fg); margin-right: 4px; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  .subtitle { font-size: 13px; color: var(--fg-dim); margin-bottom: 16px; max-width: 1100px; }
+
+  .top-row {
+    display: grid;
+    grid-template-columns: minmax(440px, 1fr) minmax(340px, 1fr);
+    gap: 16px;
+    margin-bottom: 14px;
+  }
+  .panel {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 12px;
+  }
+  .panel h2 {
+    font-size: 12px;
+    margin: 0 0 10px;
+    color: var(--accent);
+    text-transform: uppercase;
+    letter-spacing: 0.6px;
+    font-weight: 600;
+  }
+
+  /* NSR-style 4-chamber layout: a wrapper that keeps the SVG and
+     the ventricular-wavefront canvas pixel-for-pixel aligned. The
+     SVG carries silhouette strokes + Purkinje lines + labels; the
+     canvas behind it paints the moving depolarization wavefront
+     with a smooth per-pixel fill (no "black cavity"). */
+  #four-chamber-wrap {
+    position: relative;
+    background: #07090d;
+    border-radius: 6px;
+    overflow: hidden;
+    max-width: 520px;
+    aspect-ratio: 520 / 480;
+    margin: 0 auto;
+  }
+  #fc-vent-canvas {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    display: block;
+    z-index: 1;
+    /* Matches SVG vent-group pivot (260, 255) → (50%, 53.125%) */
+    transform-origin: 50% 53.125%;
+  }
+  #fc-atrial-canvas {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    display: block;
+    z-index: 1;
+  }
+  #four-chamber-map {
+    width: 100%;
+    height: 100%;
+    display: block;
+    background: transparent;
+    position: relative;
+    z-index: 2;
+  }
+  #carto-canvas {
+    width: 100%;
+    aspect-ratio: 520 / 600;
+    height: auto;
+    display: block;
+    background: #07090d;
+    border-radius: 6px;
+    cursor: crosshair;
+  }
+
+  .tabs {
+    display: flex;
+    gap: 2px;
+    margin-bottom: 10px;
+    border-bottom: 1px solid var(--border);
+  }
+  .tab-btn {
+    background: transparent;
+    color: var(--fg-dim);
+    border: none;
+    padding: 8px 14px;
+    font-size: 13px;
+    cursor: pointer;
+    border-bottom: 2px solid transparent;
+    font-weight: 600;
+    font-family: inherit;
+    transition: color 0.15s;
+  }
+  .tab-btn:hover { color: var(--fg); }
+  .tab-btn.active {
+    color: var(--accent);
+    border-bottom-color: var(--accent);
+  }
+  .view-hidden { display: none !important; }
+
+  .colorbar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 8px;
+    font-size: 11px;
+    color: var(--fg-dim);
+  }
+  .colorbar-gradient {
+    height: 10px;
+    flex: 1;
+    border-radius: 2px;
+    background: linear-gradient(to right, #ff2828, #ff8a00, #faeb00, #3cdc3c, #00c8dc, #4670f0, #a646e6);
+    border: 1px solid #333;
+  }
+
+  .info-panel p { font-size: 13px; line-height: 1.55; margin: 8px 0; }
+  .info-panel ul { margin: 8px 0; padding-left: 20px; }
+  .info-panel li { font-size: 12px; margin: 4px 0; color: var(--fg-dim); line-height: 1.5; }
+  .info-panel li b { color: var(--fg); }
+
+  .live-readout {
+    margin-top: 12px;
+    padding: 10px 12px;
+    background: #0a0e14;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    font-family: 'SF Mono', 'Consolas', monospace;
+    font-size: 12px;
+  }
+  .live-readout .row { display: flex; justify-content: space-between; margin: 4px 0; }
+  .live-readout .key { color: var(--fg-dim); }
+  .live-readout .val { color: var(--highlight); font-weight: 600; }
+
+  .controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 18px;
+    align-items: center;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 12px 16px;
+    margin-bottom: 14px;
+  }
+  .controls button {
+    background: var(--accent);
+    color: #000;
+    border: none;
+    padding: 7px 14px;
+    border-radius: 4px;
+    font-weight: 600;
+    cursor: pointer;
+    font-size: 13px;
+    min-width: 90px;
+  }
+  .controls button:hover { filter: brightness(1.12); }
+  .controls button.secondary { background: #30363d; color: var(--fg); }
+  .controls label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    color: var(--fg-dim);
+  }
+  .controls input[type=range] { width: 130px; accent-color: var(--accent); }
+  .controls select {
+    background: #0a0e14;
+    color: var(--fg);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 5px 8px;
+    font-size: 13px;
+    font-family: 'SF Mono', monospace;
+  }
+  .controls .val-display {
+    color: var(--highlight);
+    min-width: 58px;
+    font-family: 'SF Mono', monospace;
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .controls .hint {
+    font-size: 11px;
+    color: var(--fg-dim);
+    margin-left: auto;
+    max-width: 340px;
+    text-align: right;
+  }
+
+  .ecg-panel canvas {
+    width: 100%;
+    display: block;
+    cursor: crosshair;
+    border-radius: 6px;
+    background: var(--ecg-bg);
+  }
+  .ecg-footnote {
+    font-size: 11px;
+    color: var(--fg-dim);
+    text-align: center;
+    margin-top: 8px;
+  }
+</style>
+</head>
+<body>
+<div class="app-shell">
+  <aside class="sidebar">
+    <div class="brand">ECG LEARNING LAB</div>
+    <div class="sidebar-label">Rhythm</div>
+    <a class="sidebar-btn" href="ecg-lab-normal-sinus.html">
+      Normal Sinus Rhythm
+      <small>SA node → Purkinje, 60 bpm</small>
+    </a>
+    <a class="sidebar-btn" href="ecg-lab-flutter-typical.html">
+      Atrial Flutter — Typical
+      <small>CCW CTI-dependent reentry</small>
+    </a>
+    <a class="sidebar-btn active" href="ecg-lab-flutter-atypical.html">
+      Atrial Flutter — Atypical
+      <small>Perimitral / LA roof-dependent</small>
+    </a>
+  </aside>
+  <div class="main">
+  <h1>ECG Learning Lab — Atypical Atrial Flutter <span style="color:#ffea4d;font-size:0.7em">(4-chamber preview — no cavity)</span></h1>
+  <div class="subtitle"><b>PREVIEW BUILD</b> — this copy of the atypical-flutter lab swaps the black-cavity ventricle model for an NSR-style stroke-only silhouette with a canvas-painted wavefront behind it (atrial + ventricular). Open the original <code>ecg-lab-flutter-atypical.html</code> to compare side by side. Atypical flutters are left-atrial macro-reentrant tachycardias that do <b>not</b> depend on the cavotricuspid isthmus — the two most common are <b>perimitral</b> (around the mitral annulus) and <b>LA roof-dependent</b> (around the pulmonary veins). Use the variant selector to switch between them.</div>
+
+  <div class="top-row">
+    <div class="panel">
+      <div class="tabs">
+        <button class="tab-btn active" data-view="four-chamber">Whole-heart (4-chamber)</button>
+        <button class="tab-btn" data-view="carto">Activation map (CARTO / TA)</button>
+      </div>
+      <div id="four-chamber-wrap">
+        <!-- Atrial wavefront canvas (back layer 1) -->
+        <canvas id="fc-atrial-canvas"></canvas>
+        <!-- Ventricular wavefront canvas (back layer 2, scales with mech) -->
+        <canvas id="fc-vent-canvas"></canvas>
+        <!-- SVG silhouettes + Purkinje + labels (front) -->
+        <svg id="four-chamber-map" viewBox="0 0 520 480" preserveAspectRatio="xMidYMid meet" style="background:transparent"></svg>
+      </div>
+      <div id="carto-wrap" class="view-hidden">
+        <canvas id="carto-canvas" width="520" height="600"></canvas>
+        <div class="colorbar">
+          <span>Early (just activated)</span>
+          <div class="colorbar-gradient"></div>
+          <span>Late (about to reactivate)</span>
+        </div>
+      </div>
+    </div>
+    <div class="panel info-panel">
+      <div class="tabs">
+        <button class="tab-btn active" data-side="zoomed">Zoomed ECG</button>
+        <button class="tab-btn" data-side="notes">Reference notes</button>
+      </div>
+      <div id="side-zoomed">
+        <canvas id="zoomed-ecg-canvas"></canvas>
+        <div class="zoomed-ecg-controls">
+          <label>Lead
+            <select id="zoomed-lead">
+              <option>I</option><option selected>II</option><option>III</option>
+              <option>aVR</option><option>aVL</option><option>aVF</option>
+              <option>V1</option><option>V2</option><option>V3</option>
+              <option>V4</option><option>V5</option><option>V6</option>
+            </select>
+          </label>
+          <span class="hint" style="color:var(--fg-dim)">Drag to scrub · wheel to shift · diagrams + main ECG follow the playhead</span>
+        </div>
+        <div class="zoomed-ecg-legend">
+          <span><b style="color:#ffea4d">F</b>flutter waves (atrial)</span>
+          <span><b style="color:#ff9d4d">QRS</b>ventricular beat (every N F waves)</span>
+        </div>
+      </div>
+      <div id="side-notes" class="view-hidden">
+        <div id="info-four-chamber">
+          <h2>What to watch</h2>
+          <p>In atypical flutter the reentrant circuit lives in the <b>left atrium</b>. The RA is passively activated, so the orbit marker is in the LA.</p>
+          <ul>
+            <li><b>Perimitral</b>: wave orbits the <b>mitral annulus</b></li>
+            <li><b>Roof-dependent</b>: wave loops around the <b>pulmonary veins</b></li>
+            <li>The RA still pulses — but <i>follows</i> the LA</li>
+            <li>AV node is the same gatekeeper (fixed ~150 ms transit)</li>
+            <li>Ventricles contract only on conducted beats</li>
+          </ul>
+        </div>
+        <div id="info-carto" class="view-hidden">
+          <h2>Mechanism — atypical (LA) flutter</h2>
+          <p id="atypical-mech-note">A macro-reentrant circuit rotates around a left-atrial barrier. Unlike typical flutter, the circuit is <b>independent of the cavotricuspid isthmus</b> and not reliably terminated by CTI ablation.</p>
+          <ul>
+            <li><b>Perimitral</b>: ring around mitral annulus; often after prior AF ablation</li>
+            <li><b>Roof-dependent</b>: loop between the superior PVs across the LA roof</li>
+            <li>Atrial rate ≈ 220–300 bpm, often slower than typical</li>
+            <li>F-waves are <b>low-amplitude, variable</b> — no classic sawtooth</li>
+            <li>Often need <b>entrainment mapping</b> or electroanatomic mapping to pin down</li>
+          </ul>
+        </div>
+      </div>
+      <div class="live-readout">
+        <div class="row"><span class="key">Time in cycle</span><span class="val" id="phase-ms">0 / 240 ms</span></div>
+        <div class="row"><span class="key">Wavefront region</span><span class="val" id="region-label">Septal MV</span></div>
+        <div class="row"><span class="key">Cycle length</span><span class="val" id="cl-display">240 ms</span></div>
+        <div class="row"><span class="key">Atrial rate</span><span class="val" id="rate-display">250 bpm</span></div>
+        <div class="row"><span class="key">AV conduction</span><span class="val" id="av-display">2:1</span></div>
+        <div class="row"><span class="key">Ventricular rate</span><span class="val" id="vrate-display">125 bpm</span></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="controls">
+    <button id="btn-play">▌▌ Pause</button>
+    <button id="btn-reset" class="secondary">↺ Reset</button>
+    <label>Speed <input type="range" id="speed" min="0.1" max="2" value="0.4" step="0.1"><span class="val-display" id="speed-val">0.4×</span></label>
+    <label>Cycle length <input type="range" id="cycle" min="200" max="400" value="240" step="10"><span class="val-display" id="cycle-val">240 ms</span></label>
+    <label>AV ratio
+      <select id="av-select">
+        <option value="1">1:1</option>
+        <option value="2" selected>2:1</option>
+        <option value="3">3:1</option>
+        <option value="4">4:1</option>
+      </select>
+    </label>
+    <label>Variant
+      <select id="variant-select">
+        <option value="perimitral" selected>Perimitral</option>
+        <option value="roof">LA roof-dependent</option>
+      </select>
+    </label>
+    <div class="hint">Drag on ECG to scrub · Click atrium to pin a region</div>
+  </div>
+
+  <div class="panel ecg-panel">
+    <h2>12-lead ECG (synchronized)</h2>
+    <canvas id="ecg-canvas"></canvas>
+    <div class="ecg-footnote">Pink grid = 25 mm/s, 10 mm/mV. Yellow solid = "now". Dashed yellow = time points tied to your atrium click.</div>
+  </div>
+  </div><!-- /.main -->
+</div><!-- /.app-shell -->
+
+<script>
+/* ============================================================
+   STATE
+   ============================================================ */
+const state = {
+  timeMs: 0,
+  playing: true,
+  speed: 0.4,
+  cycleLengthMs: 240,       // 250 bpm — typical atypical-flutter rate (slower than classic typical)
+  avRatio: 2,               // default 2:1 conduction
+  highlightAngle: null,
+  highlightPhase: null,
+  // windowMs is the FIXED wall-clock span of the 12-lead strip — NOT tied to
+  // cycleLengthMs. This keeps the ECG paper speed at a true 25 mm/s regardless
+  // of flutter rate, just like a real bedside monitor.
+  windowMs: 3000,
+  currentView: "four-chamber",
+  variant: "perimitral",    // "perimitral" or "roof"
+};
+
+function mixColor(c1, c2, t) {
+  t = Math.max(0, Math.min(1, t));
+  return `rgb(${Math.round(c1[0] + (c2[0] - c1[0]) * t)},${Math.round(c1[1] + (c2[1] - c1[1]) * t)},${Math.round(c1[2] + (c2[2] - c1[2]) * t)})`;
+}
+
+/* ============================================================
+   SIGNAL MODEL — atrial flutter F waves + QRST
+   ============================================================ */
+// --- AV node physiology ---
+// Conducted beats have a fixed AV nodal transit time (~150 ms) — independent
+// of flutter cycle length. The wavefront reaches the AV junction at phase
+// AV_WAVE_ARRIVAL_PHASE of the atrial cycle (when the flutter wave has swept
+// up the septum from the CTI). Every conducted beat then fires the ventricles
+// exactly AV_FIXED_DELAY ms later. This matches conducted-beat PR intervals
+// seen clinically in 2:1/3:1/4:1 flutter.
+const AV_FIXED_DELAY = 150;
+const AV_WAVE_ARRIVAL_PHASE = 0.10;
+
+const LEADS = ["I","II","III","aVR","aVL","aVF","V1","V2","V3","V4","V5","V6"];
+const LEAD_LAYOUT = {
+  "I":  [0,0], "aVR":[1,0], "V1":[2,0], "V4":[3,0],
+  "II": [0,1], "aVL":[1,1], "V2":[2,1], "V5":[3,1],
+  "III":[0,2], "aVF":[1,2], "V3":[2,2], "V6":[3,2],
+};
+
+// F-wave amplitude & phase-offset per lead. polarity multiplies the base morph.
+// Both variants are LA-driven macroreentrant tachycardias. Morphology references:
+//   - Perimitral:  Flutter Wave Morphology of Peri-Mitral Atrial Flutters Is
+//                  Mainly Determined by RA Activation (Circ Arrhythm Electrophysiol
+//                  2020; doi:10.1161/CIRCEP.120.008446).
+//   - Roof:        Coronary Sinus Activation and ECG Characteristics of
+//                  Roof-Dependent Left Atrial Flutter After PVI (Circ Arrhythm
+//                  Electrophysiol 2018; doi:10.1161/CIRCEP.117.005948).
+//
+// Convention: flutterMorph returns a mostly-negative signal. polarity>0 makes
+// the lead deflection NEGATIVE; polarity<0 makes it POSITIVE.
+//
+// PERIMITRAL CW (most classically described CW variant):
+//   - Negative F waves in inferior leads II, III, aVF (resembles typical flutter inferior)
+//   - Positive F wave in V1 (like typical flutter)
+//   - Positive F wave in aVL (vs negative in CCW perimitral)
+//   - Negative F wave in aVR
+//
+// LA ROOF (anteroposterior variant — ascendant anterior, descendant posterior):
+//   - Positive F waves in inferior leads II, III, aVF
+//   - Negative F waves in I and aVL
+//   - Positive large-amplitude F wave in V1 (and V1-V2), decreasing V3-V6
+//   - Mimics CCW mitral annular flutter in many leads
+const FLUTTER_VARIANTS = {
+  "perimitral": {
+    "I":   {amp: 0.06, phase: 0.30, polarity: -0.3},   // slight positive / near-isoelectric
+    "II":  {amp: 0.18, phase: 0.10, polarity: +0.8},   // NEGATIVE inferior
+    "III": {amp: 0.22, phase: 0.12, polarity: +0.9},   // NEGATIVE inferior (prominent)
+    "aVR": {amp: 0.12, phase: 0.10, polarity: -0.6},   // positive (mirror of II)
+    "aVL": {amp: 0.12, phase: 0.45, polarity: -0.6},   // positive (vs negative in CCW perimitral)
+    "aVF": {amp: 0.18, phase: 0.12, polarity: +0.8},   // NEGATIVE
+    "V1":  {amp: 0.20, phase: 0.35, polarity: -0.95},  // POSITIVE prominent
+    "V2":  {amp: 0.15, phase: 0.35, polarity: -0.7},
+    "V3":  {amp: 0.10, phase: 0.32, polarity: -0.5},
+    "V4":  {amp: 0.08, phase: 0.28, polarity: -0.3},
+    "V5":  {amp: 0.07, phase: 0.24, polarity: -0.2},
+    "V6":  {amp: 0.08, phase: 0.20, polarity: -0.2},
+  },
+  "roof": {
+    // AP roof-dependent flutter (most common atypical roof circuit):
+    //   positive-dominant F-waves in inferior leads,
+    //   negative in I and aVL (leftward posterior activation),
+    //   large positive V1 decreasing V2→V6.
+    // Morph is positive-dominant (see flutterMorphRoof), so "polarity"
+    // here is the direct sign the reader sees on each lead.
+    "I":   {amp: 0.08, phase: 0.22, polarity: -0.4},   // NEGATIVE in I
+    "II":  {amp: 0.12, phase: 0.15, polarity: +0.6},   // POSITIVE inferior
+    "III": {amp: 0.14, phase: 0.18, polarity: +0.7},   // POSITIVE inferior
+    "aVR": {amp: 0.08, phase: 0.15, polarity: -0.4},   // negative (mirror of II)
+    "aVL": {amp: 0.10, phase: 0.40, polarity: -0.5},   // NEGATIVE in aVL
+    "aVF": {amp: 0.12, phase: 0.17, polarity: +0.6},   // POSITIVE inferior
+    "V1":  {amp: 0.24, phase: 0.50, polarity: +1.0},   // POSITIVE, largest amplitude
+    "V2":  {amp: 0.18, phase: 0.48, polarity: +0.8},
+    "V3":  {amp: 0.10, phase: 0.42, polarity: +0.5},
+    "V4":  {amp: 0.07, phase: 0.35, polarity: +0.3},
+    "V5":  {amp: 0.05, phase: 0.30, polarity: +0.2},
+    "V6":  {amp: 0.04, phase: 0.28, polarity: +0.2},
+  },
+};
+// Dynamic getter — dereferenced inside leadSignal() so variant changes take effect live.
+function getFlutterLead(lead) { return FLUTTER_VARIANTS[state.variant][lead]; }
+// Backwards-compat alias in case any old code still references FLUTTER directly.
+const FLUTTER = new Proxy({}, { get: (_, k) => getFlutterLead(k) });
+const QRS = {
+  "I":   {r: 0.70, s: 0.15},
+  "II":  {r: 1.30, s: 0.20},
+  "III": {r: 0.85, s: 0.30},
+  "aVR": {r: 0.10, s: 1.30},
+  "aVL": {r: 0.40, s: 0.40},
+  "aVF": {r: 1.05, s: 0.20},
+  "V1":  {r: 0.25, s: 1.15},
+  "V2":  {r: 0.50, s: 1.45},
+  "V3":  {r: 1.00, s: 1.00},
+  "V4":  {r: 1.60, s: 0.50},
+  "V5":  {r: 1.70, s: 0.25},
+  "V6":  {r: 1.40, s: 0.10},
+};
+const T_AMP = {
+  "I": 0.18, "II": 0.24, "III": 0.12, "aVR": -0.15, "aVL": 0.08, "aVF": 0.20,
+  "V1": -0.04, "V2": 0.22, "V3": 0.30, "V4": 0.32, "V5": 0.24, "V6": 0.20,
+};
+
+// F-wave morph. Atypical flutters are NOT sawtooth — the LA circuit geometry
+// produces a more symmetric, rounded deflection because there's no discrete
+// slow-conduction isthmus (CTI) creating the asymmetric descent/ascent.
+//   - Perimitral: gently rounded sine-like wave (slightly asymmetric)
+//   - Roof:       near-symmetric sinusoid, lower amplitude
+function flutterMorphTypical(phase) {
+  phase = ((phase % 1) + 1) % 1;
+  if (phase <= 0.62) {
+    const t = phase / 0.62;
+    return -Math.sin(t * Math.PI / 2);
+  } else if (phase <= 0.86) {
+    const t = (phase - 0.62) / 0.24;
+    return -1 + 1.35 * (0.5 - 0.5 * Math.cos(t * Math.PI));
+  } else {
+    const t = (phase - 0.86) / 0.14;
+    return 0.35 * Math.cos(t * Math.PI / 2);
+  }
+}
+function flutterMorphPerimitral(phase) {
+  phase = ((phase % 1) + 1) % 1;
+  // mild asymmetric rounded wave: negative hump, then small positive overshoot
+  if (phase <= 0.55) {
+    const t = phase / 0.55;
+    return -Math.sin(t * Math.PI);                    // gentle negative hump
+  } else {
+    const t = (phase - 0.55) / 0.45;
+    return 0.25 * Math.sin(t * Math.PI);              // small positive rebound
+  }
+}
+function flutterMorphRoof(phase) {
+  phase = ((phase % 1) + 1) % 1;
+  // Asymmetric positive-dominant rounded wave with small negative tail.
+  // AP roof-dependent flutter classically has a prominent primary
+  // deflection followed by a small rebound (biphasic-leaning).
+  if (phase <= 0.60) {
+    const t = phase / 0.60;
+    return Math.sin(t * Math.PI) * 0.95;            // dominant primary hump
+  } else {
+    const t = (phase - 0.60) / 0.40;
+    return -0.30 * Math.sin(t * Math.PI);           // small opposing rebound
+  }
+}
+function flutterMorph(phase) {
+  if (state.variant === "roof") return flutterMorphRoof(phase);
+  return flutterMorphPerimitral(phase);
+}
+function gauss(x, mu, sigma) {
+  const d = x - mu;
+  return Math.exp(-(d * d) / (2 * sigma * sigma));
+}
+function leadSignal(lead, t) {
+  const f = getFlutterLead(lead), q = QRS[lead], tAmp = T_AMP[lead];
+  const CL = state.cycleLengthMs;
+  // F wave
+  const cyclePhase = ((t / CL) % 1 + 1) % 1;
+  const fluter = f.polarity * f.amp * flutterMorph(cyclePhase + f.phase);
+
+  // QRS at user-chosen AV conduction
+  const qrsPeriod = state.avRatio * CL;
+  // Fixed AV-nodal transit: wave arrives at AV junction at phase
+  // AV_WAVE_ARRIVAL_PHASE, then adds a constant 150 ms nodal delay.
+  const qrsOffset = AV_WAVE_ARRIVAL_PHASE * CL + AV_FIXED_DELAY;
+  const sinceR = (((t - qrsOffset) % qrsPeriod) + qrsPeriod) % qrsPeriod;
+  const untilR = qrsPeriod - sinceR;
+  const dt = (sinceR <= untilR) ? sinceR : -untilR;
+
+  let qrs = 0;
+  qrs += -0.12 * q.r * gauss(dt, -20, 7);
+  qrs += +q.r        * gauss(dt,   0, 11);
+  qrs += -q.s        * gauss(dt,  28, 10);
+  const tw = tAmp * gauss(dt, 210, 70);
+
+  return fluter + qrs + tw;
+}
+
+/* ============================================================
+   ATRIUM SVG — anatomical LAO view
+   ============================================================ */
+const NS = "http://www.w3.org/2000/svg";
+const RA = {
+  cx: 260, cy: 245,
+  TA: { rx: 115, ry: 92, ringHalfWidth: 11 },   // tricuspid annulus ellipse + ring thickness
+};
+
+function svgEl(name, attrs = {}) {
+  const el = document.createElementNS(NS, name);
+  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+  return el;
+}
+
+// CARTO-ish rainbow colormap
+function cartoColor(phase) {
+  phase = ((phase % 1) + 1) % 1;
+  const stops = [
+    [0.00, [255,  40,  40]], [0.17, [255, 140,   0]], [0.33, [250, 230,   0]],
+    [0.50, [ 60, 220,  60]], [0.67, [  0, 200, 220]], [0.83, [ 70, 120, 240]],
+    [1.00, [160,  70, 230]],
+  ];
+  for (let i = 0; i < stops.length - 1; i++) {
+    const [p1, c1] = stops[i], [p2, c2] = stops[i + 1];
+    if (phase >= p1 && phase <= p2) {
+      const t = (phase - p1) / (p2 - p1);
+      return `rgb(${Math.round(c1[0] + (c2[0]-c1[0])*t)},${Math.round(c1[1] + (c2[1]-c1[1])*t)},${Math.round(c1[2] + (c2[2]-c1[2])*t)})`;
+    }
+  }
+  return "rgb(160,70,230)";
+}
+
+// Point on ellipse at angle θ (math convention: 0=east, CCW positive, y-flipped for SVG)
+function ellipsePt(cx, cy, rx, ry, ang) {
+  return { x: cx + rx * Math.cos(ang), y: cy - ry * Math.sin(ang) };
+}
+
+// Wavefront angle from cycle phase. CW on screen = anatomical CCW in LAO.
+function phaseToWFAngle(phase) { return -Math.PI / 2 - 2 * Math.PI * phase; }
+function angleToPhase(angle)    { return ((((-Math.PI/2 - angle) / (2 * Math.PI)) % 1) + 1) % 1; }
+
+// Classify region (in anatomical terms) from wavefront math-angle (0..2π)
+function angleToRegion(angleRad) {
+  let deg = (((angleRad * 180 / Math.PI) % 360) + 360) % 360;
+  // East=0°=Lateral mid, N=90°=Roof, W=180°=Septum mid, S=270°=CTI
+  if (deg < 30)   return "Lateral wall (mid)";
+  if (deg < 75)   return "Upper lateral / roof junction";
+  if (deg < 115)  return "Roof";
+  if (deg < 150)  return "Septal roof";
+  if (deg < 210)  return "Septum (mid)";
+  if (deg < 250)  return "Low septum / CS region";
+  if (deg < 290)  return "CTI (cavotricuspid isthmus)";
+  if (deg < 330)  return "IVC–lateral junction";
+  return "Lateral wall (low)";
+}
+
+/* ============================================================
+   CARTO CANVAS — pixel-based activation map (flutter)
+   High-resolution top-down view. Each pixel's activation time
+   is an angular position around the tricuspid annulus; the
+   wavefront orbits CCW each cycle.
+   ============================================================ */
+const CARTO_W = 520, CARTO_H = 600;
+const CARTO_SS = 2;                             // supersample factor (internal buffer = CARTO_W*SS × CARTO_H*SS)
+const CARTO_HI_W = CARTO_W * CARTO_SS;
+const CARTO_HI_H = CARTO_H * CARTO_SS;
+let cartoChamber = null;   // 0=bg, 1=RA, 2=LA, 3=IAS, 4=TA hole, 5=RV, 6=LV, 7=IVS
+let cartoActTime = null;   // atria: ms within flutter cycle when this pixel activates (0..CL)
+let cartoVentAct = null;   // ventricles: ventClock (ms from QRS onset) when this pixel activates — Durrer seeds + NSR algorithm
+// NSR-port pre-bake buffers — eliminate per-frame cartoColorRGB calls and
+// per-frame chamber branching. cartoChamberIdx is the list of pixel indices
+// we actually paint each frame (background pixels are written once at
+// build-time and never touched again). cartoIsVent is a 0/1 flag so the
+// inner loop branches on a single integer. cartoBase{R,G,B} hold the
+// pre-computed LAT rainbow color with chamber-specific tint (IAS, LA, IVS)
+// already baked in. cartoActWrap holds actTime already reduced mod CL for
+// atrial pixels — saves a modulo per pixel per frame.
+let cartoChamberIdx = null;
+let cartoIsVent     = null;
+let cartoBaseR      = null;
+let cartoBaseG      = null;
+let cartoBaseB      = null;
+let cartoActWrap    = null;
+let cartoEdgeMs     = 30;   // cached edge-width for atrial wavefront
+let cartoCtx = null;
+let cartoCanvas = null;
+let cartoImgData = null;
+let cartoOffscreen = null;     // CARTO_HI_W × CARTO_HI_H buffer that receives ImageData
+let cartoOffscreenCtx = null;
+let cartoDisplayW = 520, cartoDisplayH = 600;
+
+// Rainbow colormap returning [r,g,b]
+function clamp01(x) { return Math.max(0, Math.min(1, x)); }
+function cartoColorRGB(phase) {
+  phase = clamp01(((phase % 1) + 1) % 1);
+  const stops = [
+    [0.00, [255,  40,  40]], [0.17, [255, 140,   0]], [0.33, [250, 230,   0]],
+    [0.50, [ 60, 220,  60]], [0.67, [  0, 200, 220]], [0.83, [ 70, 120, 240]],
+    [1.00, [160,  70, 230]],
+  ];
+  for (let i = 0; i < stops.length - 1; i++) {
+    const [p1, c1] = stops[i], [p2, c2] = stops[i + 1];
+    if (phase >= p1 && phase <= p2) {
+      const t = (phase - p1) / (p2 - p1);
+      return [c1[0] + (c2[0]-c1[0])*t, c1[1] + (c2[1]-c1[1])*t, c1[2] + (c2[2]-c1[2])*t];
+    }
+  }
+  return [160, 70, 230];
+}
+
+// Tricuspid annulus placement (kept for anatomic reference only — in atypical
+// flutter the RA is a passive bystander, not the driver).
+const FL_TA = { cx: 155, cy: 220, rx: 52, ry: 72 };
+const FL_CTI_ANGLE = Math.PI * 0.55;
+
+// ATYPICAL reentrant circuits — both live in the LA.
+//   Perimitral: ring around the mitral annulus; typically clockwise in LAO view.
+//   Roof:       loop between superior PVs across the LA roof; often appears as
+//               a CCW figure-8-like pattern, but we approximate as a single loop.
+const FL_CIRCUITS = {
+  "perimitral": {
+    cx: 390, cy: 255, rx: 46, ry: 50,
+    entranceAngle: -Math.PI / 2,   // top of MV (septal aspect); wave sweeps from here
+    direction: -1,                 // -1 = clockwise (in screen +y-down)
+    label: "Mitral annulus",
+    regions: ["Septal MV", "Anterior MV", "Lateral MV", "Posterior MV", "Septal MV"],
+  },
+  "roof": {
+    cx: 380, cy: 130, rx: 56, ry: 32,
+    entranceAngle: Math.PI,        // septal roof (entering from IAS side)
+    direction: +1,                 // +1 = counterclockwise
+    label: "LA roof / PV ring",
+    regions: ["Septal roof", "Anterior roof", "Lateral roof", "Posterior roof", "Septal roof"],
+  },
+};
+function getCircuit() { return FL_CIRCUITS[state.variant]; }
+
+// Purkinje fiber network — drawn as fine branching lines along the ventricular
+// endocardium. Delivers the impulse from the LBB/RBB endpoints into the
+// myocardium very fast (~2–4 m/s in the tree). Renders as baseline-faint +
+// bright pre-flash just before myocardial depolarization begins.
+const PURKINJE_PATHS = [
+  // --- LV Purkinje network (from LBB terminus at ~320,480) ---
+  { v: "lv", pts: [[320, 480], [332, 455], [352, 440], [376, 432]] },   // anterior branch (toward LAF zone)
+  { v: "lv", pts: [[320, 480], [338, 465], [365, 455], [396, 452]] },   // mid-anterior
+  { v: "lv", pts: [[320, 480], [340, 505], [362, 540], [388, 562]] },   // apical descent
+  { v: "lv", pts: [[320, 480], [325, 510], [328, 540], [335, 565]] },   // posterior-septal
+  { v: "lv", pts: [[388, 562], [412, 558], [432, 548], [445, 532]] },   // apex → lateral wrap
+  { v: "lv", pts: [[396, 452], [418, 458], [438, 472], [450, 490]] },   // antero-lateral
+  // --- RV Purkinje network (from RBB terminus at moderator band, 220,495) ---
+  { v: "rv", pts: [[220, 495], [190, 518], [158, 538], [125, 542]] },   // apical free wall
+  { v: "rv", pts: [[220, 495], [195, 480], [165, 470], [128, 470]] },   // mid free wall
+  { v: "rv", pts: [[220, 495], [200, 460], [170, 445], [135, 438]] },   // anterior free wall
+  { v: "rv", pts: [[125, 542], [108, 525], [98, 505], [93, 485]] },     // apex → RV roof curl
+];
+
+// Ventricular geometry (occupies the lower band y ≈ 400..590).
+// These are used both for pixel classification and for the conduction overlay.
+const FL_VENT = {
+  avX: 258, avY: 400,                 // AV node sits at the base of IAS
+  hisX: 258, hisBotY: 435,            // His bundle descent
+  lbbStartX: 262, lbbStartY: 440,     // LBB leaves His toward the LV side
+  rbbStartX: 252, rbbStartY: 440,     // RBB leaves His toward the RV side
+  lbbEndX: 320, lbbEndY: 480,         // LBB terminus (LV septal endocardium)
+  rbbEndX: 220, rbbEndY: 495,         // RBB terminus (moderator band insertion)
+  ivsCx: 265, ivsCy: 490, ivsRx: 22, ivsRy: 100,   // interventricular septum
+  lvCx: 360, lvCy: 495, lvRx: 95, lvRy: 105,       // LV chamber
+  rvCx: 165, rvCy: 490, rvRx: 85, rvRy: 100,       // RV chamber
+  lvCavX: 370, lvCavY: 500, lvCavRx: 52, lvCavRy: 70,  // LV cavity (hollow interior)
+  rvCavX: 155, rvCavY: 490, rvCavRx: 42, rvCavRy: 62,  // RV cavity
+  valveY: 400                          // AV valve plane
+};
+
+/* Durrer-derived ventricular activation seeds — DIRECT PORT of NSR's
+   VENT_SEEDS, with coordinates translated from NSR CARTO coords
+   (LV center 365,520; RV center 150,520) into flutter CARTO coords
+   (FL_VENT.lvCx=360, FL_VENT.lvCy=495; FL_VENT.rvCx=165, FL_VENT.rvCy=490).
+   Times (t0) are in ms FROM QRS ONSET and match NSR's values verbatim.
+
+   Atrial flutter is supraventricular → the conducted ventricular response
+   should look IDENTICAL to NSR: same 9-seed Durrer wave sweeping from LV
+   mid-septum → apex → RV via moderator band → LV lateral → RV free wall
+   → LV base → RVOT. Free-wall seeds are the transmural late-activation
+   markers Durrer described (≈70-90 ms into QRS). */
+const VENT_SEEDS = [
+  // LV endocardium — Purkinje breakthrough on the LBB side. LV ellipse
+  // center (360,495), radii (95,105).
+  { x: 285, y: 495, t0:  0 },    // LV mid-septal endocardium (earliest)
+  { x: 315, y: 535, t0:  5 },    // LV posterior paraseptal
+  { x: 360, y: 575, t0:  8 },    // LV apex endocardium
+  // RV endocardium via RBB + moderator band. RV ellipse center (165,490),
+  // radii (85,100).
+  { x: 230, y: 490, t0: 10 },    // RV anterior paraseptal endocardium
+  { x: 165, y: 565, t0: 14 },    // RV apex endocardium
+  // Late-activation markers (transmural, far from the Purkinje system).
+  { x: 435, y: 495, t0: 28 },    // LV lateral endocardium
+  { x:  80, y: 490, t0: 30 },    // RV free wall late
+  { x: 380, y: 415, t0: 58 },    // LV basal endocardium (last)
+  { x: 165, y: 410, t0: 70 },    // RVOT (last)
+];
+const MYO_SPEED  = 0.55;   // ms/pixel in CARTO coords (~1.2 m/s endocardial)
+const VENT_MAX_T = 90;     // Durrer cap — no vent pixel activates after 90 ms
+
+function classifyCartoPixel(x, y) {
+  // TA "hole" — inside valve opening, not atrial tissue
+  const taDx = (x - FL_TA.cx) / (FL_TA.rx * 0.72);
+  const taDy = (y - FL_TA.cy) / (FL_TA.ry * 0.72);
+  const insideTA = taDx*taDx + taDy*taDy < 1;
+  // RA body
+  const raDx = (x - 150) / 100, raDy = (y - 200) / 140;
+  const inRA = raDx*raDx + raDy*raDy < 1;
+  if (inRA && insideTA) return 4;
+  if (inRA) return 1;
+  // RAA bulge
+  const raaDx = (x - 78) / 42, raaDy = (y - 130) / 38;
+  if (raaDx*raaDx + raaDy*raaDy < 1) return 1;
+  // LA body
+  const laDx = (x - 380) / 92, laDy = (y - 200) / 120;
+  const inLA = laDx*laDx + laDy*laDy < 1;
+  // Perimitral: MV "hole" inside LA (dark annular opening)
+  const mvCirc = FL_CIRCUITS.perimitral;
+  const mvDx = (x - mvCirc.cx) / (mvCirc.rx * 0.58);
+  const mvDy = (y - mvCirc.cy) / (mvCirc.ry * 0.58);
+  const insideMV = mvDx*mvDx + mvDy*mvDy < 1;
+  if (inLA && insideMV && state.variant === "perimitral") return 4;
+  // Roof: the four PV ostia appear as small dark dots at roof corners
+  if (inLA && state.variant === "roof") {
+    const PVs = [
+      {x: 330, y: 115, r: 10},  // LSPV
+      {x: 430, y: 115, r: 10},  // RSPV
+      {x: 330, y: 185, r: 9},   // LIPV
+      {x: 430, y: 185, r: 9},   // RIPV
+    ];
+    for (const pv of PVs) {
+      const dx = x - pv.x, dy = y - pv.y;
+      if (dx*dx + dy*dy < pv.r*pv.r) return 4;
+    }
+  }
+  if (inLA) return 2;
+  // LAA
+  const laaDx = (x - 470) / 26, laaDy = (y - 205) / 22;
+  if (laaDx*laaDx + laaDy*laaDy < 1) return 2;
+  // IAS band
+  if (x >= 245 && x <= 270 && y >= 90 && y <= 320) return 3;
+
+  // --- Ventricular band (y ≳ 400) ---
+  if (y >= FL_VENT.valveY - 2) {
+    // IVS first (priority so it overrides overlapping LV/RV ellipses)
+    const ivsDx = (x - FL_VENT.ivsCx) / FL_VENT.ivsRx;
+    const ivsDy = (y - FL_VENT.ivsCy) / FL_VENT.ivsRy;
+    if (ivsDx*ivsDx + ivsDy*ivsDy < 1) return 7;
+
+    // LV — SOLID filled ellipse (no cavity carve-out, matches NSR style).
+    const lvDx = (x - FL_VENT.lvCx) / FL_VENT.lvRx;
+    const lvDy = (y - FL_VENT.lvCy) / FL_VENT.lvRy;
+    if (lvDx*lvDx + lvDy*lvDy < 1) return 6;
+
+    // RV — SOLID filled ellipse.
+    const rvDx = (x - FL_VENT.rvCx) / FL_VENT.rvRx;
+    const rvDy = (y - FL_VENT.rvCy) / FL_VENT.rvRy;
+    if (rvDx*rvDx + rvDy*rvDy < 1) return 5;
+  }
+  return 0;
+}
+
+function resizeCartoCanvas() {
+  if (!cartoCanvas) return;
+  const rect = cartoCanvas.getBoundingClientRect();
+  const dpr = window.devicePixelRatio || 1;
+  cartoDisplayW = Math.max(1, rect.width  || CARTO_W);
+  cartoDisplayH = Math.max(1, rect.height || CARTO_H);
+  cartoCanvas.width  = Math.round(cartoDisplayW * dpr);
+  cartoCanvas.height = Math.round(cartoDisplayH * dpr);
+  const sx = cartoCanvas.width  / CARTO_W;
+  const sy = cartoCanvas.height / CARTO_H;
+  cartoCtx.setTransform(sx, 0, 0, sy, 0, 0);
+  cartoCtx.imageSmoothingEnabled = true;
+  cartoCtx.imageSmoothingQuality = "high";
+}
+
+function buildCartoMap() {
+  cartoCanvas = document.getElementById("carto-canvas");
+  if (!cartoCanvas) return;
+  cartoCtx = cartoCanvas.getContext("2d");
+  cartoOffscreen = document.createElement("canvas");
+  cartoOffscreen.width = CARTO_HI_W;
+  cartoOffscreen.height = CARTO_HI_H;
+  cartoOffscreenCtx = cartoOffscreen.getContext("2d");
+  cartoImgData = cartoOffscreenCtx.createImageData(CARTO_HI_W, CARTO_HI_H);
+  cartoChamber = new Uint8Array(CARTO_HI_W * CARTO_HI_H);
+  cartoActTime = new Float32Array(CARTO_HI_W * CARTO_HI_H);
+  cartoVentAct = new Float32Array(CARTO_HI_W * CARTO_HI_H);
+  resizeCartoCanvas();
+
+  const CL = state.cycleLengthMs;
+  // Radial spread speed (ms per pixel away from TA ring)
+  const RADIAL_SPEED = 0.55;
+  // LA activation offset (wave crosses IAS / coronary sinus roughly mid-cycle)
+  const LA_OFFSET_FRAC = 0.35;  // fraction of cycle
+  const LA_SPEED = 0.5;
+
+  const SS = CARTO_SS;
+  for (let py = 0; py < CARTO_HI_H; py++) {
+    const y = py / SS;
+    for (let px = 0; px < CARTO_HI_W; px++) {
+      const x = px / SS;
+      const idx = py * CARTO_HI_W + px;
+      const ch = classifyCartoPixel(x, y);
+      cartoChamber[idx] = ch;
+      if (ch === 2) {
+        // LA TISSUE — this is the DRIVER in atypical flutter.
+        // Reentrant wavefront orbits FL_CIRCUITS[variant] in direction
+        // circ.direction, starting from circ.entranceAngle.
+        const circ = getCircuit();
+        const dx = x - circ.cx, dy = y - circ.cy;
+        const ang = Math.atan2(dy, dx);
+        // Signed angular phase from entranceAngle, following variant direction.
+        let raw = (ang - circ.entranceAngle) * circ.direction;
+        let angPhase = ((raw % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+        const cycleFrac = angPhase / (2 * Math.PI);
+        // Radial distance outside ring
+        const nx = dx / circ.rx, ny = dy / circ.ry;
+        const norm = Math.sqrt(nx*nx + ny*ny);
+        const radialDist = Math.max(0, norm - 1) * Math.min(circ.rx, circ.ry);
+        cartoActTime[idx] = cycleFrac * CL + radialDist * RADIAL_SPEED;
+      } else if (ch === 1) {
+        // RA — PASSIVE activation. Wave crosses IAS via Bachmann's bundle and
+        // the fossa region, then spreads across RA with some delay.
+        const circ = getCircuit();
+        // Entry point at the top of the IAS (Bachmann's septal insertion)
+        const entryX = 258, entryY = 110;
+        // RA activates mid-cycle (takes ~35% of the cycle to reach via Bachmann)
+        const RA_OFFSET_FRAC = 0.35;
+        cartoActTime[idx] = RA_OFFSET_FRAC * CL + Math.hypot(x - entryX, y - entryY) * LA_SPEED;
+      } else if (ch === 3) {
+        // IAS — bridging tissue between LA (driver) and RA (passive).
+        // In perimitral, the circuit sometimes uses the septum; in roof-dependent
+        // it's traversed passively. We approximate as a gentle sweep across.
+        cartoActTime[idx] = 0.18 * CL + (y - 90) * 0.25;
+      } else if (ch === 5 || ch === 6 || ch === 7) {
+        // Ventricular activation — DIRECT PORT of NSR's Durrer min-of-seeds.
+        // Each pixel's activation time is the min over 9 seeds of
+        // (seed.t0 + distance × MYO_SPEED). Seeds are NSR's VENT_SEEDS
+        // translated from NSR CARTO coords (LV center 365,520; RV center
+        // 150,520) into flutter CARTO coords (LV 360,495; RV 165,490).
+        // Times are in ms FROM QRS ONSET (ventClock), matching the
+        // 4-chamber canvas's convention. The renderer converts flutter's
+        // R-peak-local qt_carto into ventClock via ventClock = qt + 40.
+        let best = 9999;
+        for (let k = 0; k < VENT_SEEDS.length; k++) {
+          const s = VENT_SEEDS[k];
+          const dd = Math.hypot(x - s.x, y - s.y) * MYO_SPEED + s.t0;
+          if (dd < best) best = dd;
+        }
+        if (best > VENT_MAX_T) best = VENT_MAX_T;
+        // Stored in ventClock frame (0 = first pixel ignites at QRS onset).
+        cartoVentAct[idx] = best;
+      }
+    }
+  }
+
+  bakeCartoColors();
+}
+
+/* ------------------------------------------------------------------
+   bakeCartoColors() — NSR-port perf optimization.
+
+   Pulls the per-pixel cartoColorRGB() call and all chamber-specific
+   tint math OUT of the hot per-frame loop and pre-bakes it into three
+   Uint8Arrays (cartoBaseR/G/B). Also collects the list of pixels we
+   actually paint each frame (cartoChamberIdx) and a 0/1 vent flag
+   (cartoIsVent) so the inner loop has only a single integer branch
+   instead of a chain of chamber-type comparisons.
+
+   Background (ch=0) and TA/MV/PV-hole (ch=4) pixels are written ONCE
+   to cartoImgData here and never touched again — they don't appear in
+   cartoChamberIdx, so the per-frame loop skips them entirely.
+
+   Must be re-called whenever state.cycleLengthMs changes (atrial LAT
+   color depends on CL) or when state.variant changes (buildCartoMap
+   reclassifies pixels, so this runs at the end of that too).
+------------------------------------------------------------------ */
+function bakeCartoColors() {
+  if (!cartoImgData) return;
+  const N = CARTO_HI_W * CARTO_HI_H;
+  const data = cartoImgData.data;
+  const CL = state.cycleLengthMs;
+  cartoEdgeMs = Math.min(30, CL * 0.14);
+
+  cartoBaseR   = new Uint8Array(N);
+  cartoBaseG   = new Uint8Array(N);
+  cartoBaseB   = new Uint8Array(N);
+  cartoIsVent  = new Uint8Array(N);
+  cartoActWrap = new Float32Array(N);
+
+  let cnt = 0;
+  for (let i = 0; i < N; i++) if (cartoChamber[i] !== 0 && cartoChamber[i] !== 4) cnt++;
+  cartoChamberIdx = new Int32Array(cnt);
+
+  let w = 0;
+  for (let i = 0; i < N; i++) {
+    const off = i * 4;
+    const ch = cartoChamber[i];
+    data[off + 3] = 255;                       // alpha fixed for all pixels
+    if (ch === 0) {
+      // Bg pixel — write once, skipped every frame.
+      data[off]     =   8;
+      data[off + 1] =  11;
+      data[off + 2] =  18;
+      continue;
+    }
+    if (ch === 4) {
+      // TA / MV / PV valve opening — dark interior, written once.
+      data[off]     =  14;
+      data[off + 1] =   7;
+      data[off + 2] =  10;
+      continue;
+    }
+
+    cartoChamberIdx[w++] = i;
+
+    if (ch === 5 || ch === 6 || ch === 7) {
+      // Ventricular pixel — LAT rainbow keyed on 0..90 ms Durrer window.
+      cartoIsVent[i] = 1;
+      const act = cartoVentAct[i];
+      const lat = act < 0 ? 0 : act > 90 ? 1 : act / 90;
+      const c   = cartoColorRGB(lat);
+      const tint = (ch === 7) ? 0.85 : 1.0;    // IVS slightly dimmer
+      cartoBaseR[i] = c[0] * tint;
+      cartoBaseG[i] = c[1] * tint;
+      cartoBaseB[i] = c[2] * tint;
+    } else {
+      // Atrial pixel — LAT rainbow keyed on (actTime mod CL) / CL.
+      cartoIsVent[i] = 0;
+      const raw = cartoActTime[i];
+      const wrap = ((raw % CL) + CL) % CL;
+      cartoActWrap[i] = wrap;
+      const lat = wrap / CL;
+      const c   = cartoColorRGB(lat);
+      let r = c[0], g = c[1], b = c[2];
+      // Pre-apply atrial chamber-type tints so the per-frame loop never
+      // branches on chamber type.
+      if (ch === 3) {
+        r = r * 0.88; g = g * 0.88; b = b * 0.92;
+      } else if (ch === 2) {
+        r = r * 0.85 + 15;
+        g = g * 0.85 + 12;
+        b = b * 0.88 + 18;
+      }
+      if (r > 255) r = 255;
+      if (g > 255) g = 255;
+      if (b > 255) b = 255;
+      cartoBaseR[i] = r;
+      cartoBaseG[i] = g;
+      cartoBaseB[i] = b;
+    }
+  }
+}
+
+/* ------------------------------------------------------------------
+   drawCartoMap — NSR-port hot loop.
+
+   Per frame we iterate ONLY over cartoChamberIdx (the non-bg, non-TA
+   pixel indices), and for each pixel we do a single ventricular vs
+   atrial branch. Base color and tints are already pre-baked, so the
+   work per pixel is: read 3 bytes, compute sinceAct, apply a lead-edge
+   boost OR a pre-activation dim, clamp, write 3 bytes. The alpha byte
+   is never touched (baked to 255 in bakeCartoColors).
+------------------------------------------------------------------ */
+function drawCartoMap() {
+  if (!cartoCtx || !cartoOffscreenCtx || !cartoChamberIdx) return;
+  const CL = state.cycleLengthMs;
+  const tc = ((state.timeMs % CL) + CL) % CL;
+  const data    = cartoImgData.data;
+  const idxList = cartoChamberIdx;
+  const vFlag   = cartoIsVent;
+  const wrapA   = cartoActWrap;
+  const actV    = cartoVentAct;
+  const bR = cartoBaseR, bG = cartoBaseG, bB = cartoBaseB;
+  const K  = idxList.length;
+  const EDGE_MS = cartoEdgeMs;
+
+  // QRS-local time for ventricular pixels: 0 = R peak, negative = before R.
+  // Ventricles fire only once per AV-conducted cycle (period = avRatio * CL).
+  const qrsPeriod = state.avRatio * CL;
+  const qrsOffset = AV_WAVE_ARRIVAL_PHASE * CL + AV_FIXED_DELAY;
+  const sinceR_c  = (((state.timeMs - qrsOffset) % qrsPeriod) + qrsPeriod) % qrsPeriod;
+  const qt_carto  = sinceR_c > qrsPeriod / 2 ? sinceR_c - qrsPeriod : sinceR_c;
+  // ventClock = time since QRS onset (QRS_ONSET is 40 ms before R peak).
+  // cartoVentAct[] stores ventClock-frame times, so we convert qt → ventClock.
+  const ventClock_carto = qt_carto + 40;
+
+  for (let k = 0; k < K; k++) {
+    const i  = idxList[k];
+    const iv = vFlag[i];
+    let r = bR[i], g = bG[i], b = bB[i];
+
+    if (iv) {
+      // Ventricular — Durrer min-of-seeds.
+      const sinceAct = ventClock_carto - actV[i];
+      if (sinceAct >= 0) {
+        if (sinceAct < 45) {
+          const p  = 1 - sinceAct / 45;
+          const lb = 210 * p;
+          r = r + lb;          if (r > 255) r = 255;
+          g = g + lb;          if (g > 255) g = 255;
+          b = b + lb * 0.78;   if (b > 255) b = 255;
+          if (sinceAct < 5) {
+            const ww = 1 - sinceAct / 5;
+            const cb = 120 * ww;
+            r = r + cb;              if (r > 255) r = 255;
+            g = g + cb;              if (g > 255) g = 255;
+            b = b + cb + 20 * ww;    if (b > 255) b = 255;
+          }
+        }
+        // sinceAct ≥ 45 → plateau, base color already correct.
+      } else {
+        // Pre-activation — dim baseline so pixel reads as "not yet lit".
+        r = r * 0.22 + 10;
+        g = g * 0.22 + 12;
+        b = b * 0.22 + 18;
+      }
+    } else {
+      // Atrial — continuous reentrant circuit.
+      const sinceAct = tc - wrapA[i];
+      if (sinceAct < 0) {
+        r = r * 0.18 + 10;
+        g = g * 0.18 + 12;
+        b = b * 0.18 + 18;
+      } else if (sinceAct < EDGE_MS) {
+        const p = 1 - sinceAct / EDGE_MS;
+        r = r + 180 * p;     if (r > 255) r = 255;
+        g = g + 180 * p;     if (g > 255) g = 255;
+        b = b + 140 * p;     if (b > 255) b = 255;
+      }
+    }
+
+    const off = i * 4;
+    data[off]     = r;
+    data[off + 1] = g;
+    data[off + 2] = b;
+    // alpha pre-baked at build time — never touched per frame
+  }
+
+  // Blit high-res activation buffer then smoothly scale onto the display canvas
+  cartoOffscreenCtx.putImageData(cartoImgData, 0, 0);
+  cartoCtx.drawImage(cartoOffscreen, 0, 0, CARTO_W, CARTO_H);
+  drawCartoOverlay(tc, qt_carto);
+}
+
+function drawCartoOverlay(tc, qtParam) {
+  const c = cartoCtx;
+  const CL = state.cycleLengthMs;
+  const phase = tc / CL;
+  const qt = (typeof qtParam === "number") ? qtParam : 9999;   // QRS-local time
+
+  // Title
+  c.fillStyle = "#8b949e";
+  c.font = "12px -apple-system, Segoe UI, sans-serif";
+  c.textAlign = "center";
+  c.fillText("Right atrium (top) \u2192 AV node \u2192 His \u2192 ventricles (bottom)", 260, 18);
+
+  c.font = "10px -apple-system, Segoe UI, sans-serif";
+  c.textAlign = "left";
+  c.fillText("Patient's R \u2192", 12, 18);
+  c.textAlign = "right";
+  c.fillText("\u2190 Patient's L", 508, 18);
+
+  // Chamber labels (semi-transparent)
+  c.font = "bold 22px -apple-system, Segoe UI, sans-serif";
+  c.fillStyle = "rgba(230, 237, 243, 0.30)";
+  c.textAlign = "center";
+  c.fillText("RA", 150, 350);
+  c.fillText("LA", 380, 350);
+
+  // Crista terminalis (dashed arc down the RA free wall)
+  c.setLineDash([4, 4]);
+  c.beginPath();
+  c.strokeStyle = "rgba(180, 100, 100, 0.55)";
+  c.lineWidth = 1.3;
+  c.moveTo(88, 140);
+  c.bezierCurveTo(70, 220, 80, 300, 120, 340);
+  c.stroke();
+  c.setLineDash([]);
+  c.fillStyle = "rgba(200, 140, 140, 0.7)";
+  c.font = "italic 9px -apple-system, sans-serif";
+  c.textAlign = "left";
+  c.fillText("crista terminalis", 18, 260);
+
+  // Fossa ovalis on IAS
+  c.setLineDash([2, 2]);
+  c.beginPath();
+  c.ellipse(256, 215, 9, 18, 0, 0, 2 * Math.PI);
+  c.fillStyle = "#1a0f12";
+  c.fill();
+  c.strokeStyle = "#6a3d44";
+  c.lineWidth = 1.2;
+  c.stroke();
+  c.setLineDash([]);
+  c.fillStyle = "rgba(180, 140, 140, 0.75)";
+  c.font = "italic 9px -apple-system, sans-serif";
+  c.textAlign = "right";
+  c.fillText("fossa ovalis", 246, 218);
+
+  // SVC opening (upper RA)
+  c.beginPath();
+  c.ellipse(175, 85, 18, 8, 0, 0, 2 * Math.PI);
+  c.fillStyle = "#0b1620";
+  c.fill();
+  c.strokeStyle = "#5989b8";
+  c.lineWidth = 1.3;
+  c.stroke();
+  c.fillStyle = "#9bb7d0";
+  c.font = "bold 10px -apple-system, sans-serif";
+  c.textAlign = "center";
+  c.fillText("SVC", 175, 72);
+
+  // IVC opening (lower RA)
+  c.beginPath();
+  c.ellipse(185, 340, 22, 9, 0, 0, 2 * Math.PI);
+  c.fillStyle = "#0b1620";
+  c.fill();
+  c.strokeStyle = "#5989b8";
+  c.stroke();
+  c.fillStyle = "#9bb7d0";
+  c.textAlign = "center";
+  c.fillText("IVC", 185, 362);
+
+  // Eustachian ridge (between IVC and TA)
+  c.beginPath();
+  c.moveTo(150, 315);
+  c.quadraticCurveTo(190, 305, 210, 310);
+  c.strokeStyle = "rgba(212, 160, 76, 0.75)";
+  c.lineWidth = 1.6;
+  c.stroke();
+  c.fillStyle = "rgba(212, 160, 76, 0.9)";
+  c.font = "italic 9px -apple-system, sans-serif";
+  c.textAlign = "left";
+  c.fillText("Eustachian ridge", 148, 300);
+
+  // CS os (coronary sinus ostium)
+  c.beginPath();
+  c.arc(218, 300, 6, 0, 2 * Math.PI);
+  c.fillStyle = "#120507";
+  c.fill();
+  c.strokeStyle = "#a15555";
+  c.lineWidth = 1.3;
+  c.stroke();
+  c.fillStyle = "#a57075";
+  c.font = "9px -apple-system, sans-serif";
+  c.textAlign = "left";
+  c.fillText("CS os", 228, 304);
+
+  // Four pulmonary veins on LA
+  const pvs = [[335, 95], [430, 95], [335, 310], [430, 310]];
+  c.lineWidth = 1.1;
+  for (const [x, y] of pvs) {
+    c.beginPath();
+    c.ellipse(x, y, 11, 6, 0, 0, 2 * Math.PI);
+    c.fillStyle = "#0b1620";
+    c.fill();
+    c.strokeStyle = "#5989b8";
+    c.stroke();
+  }
+  c.fillStyle = "#9bb7d0";
+  c.font = "bold 9px -apple-system, sans-serif";
+  c.textAlign = "center";
+  c.fillText("RSPV", 335, 82);
+  c.fillText("LSPV", 430, 82);
+  c.fillText("RIPV", 335, 328);
+  c.fillText("LIPV", 430, 328);
+
+  // LAA / RAA
+  c.font = "italic 9px -apple-system, sans-serif";
+  c.fillStyle = "rgba(200, 150, 155, 0.75)";
+  c.textAlign = "center";
+  c.fillText("LAA", 470, 208);
+  c.fillText("RAA", 78, 125);
+
+  // --- TA ring outline (anatomic reference only — NOT the driver) ---
+  c.beginPath();
+  c.ellipse(FL_TA.cx, FL_TA.cy, FL_TA.rx, FL_TA.ry, 0, 0, 2 * Math.PI);
+  c.strokeStyle = "rgba(180, 180, 180, 0.35)";
+  c.lineWidth = 1;
+  c.setLineDash([3, 3]);
+  c.stroke();
+  c.setLineDash([]);
+  c.fillStyle = "rgba(140, 110, 115, 0.55)";
+  c.font = "italic 10px -apple-system, sans-serif";
+  c.textAlign = "center";
+  c.fillText("Tricuspid valve (passive)", FL_TA.cx, FL_TA.cy + 4);
+
+  // --- LA REENTRANT CIRCUIT (the actual driver) ---
+  const circ = getCircuit();
+  c.beginPath();
+  c.ellipse(circ.cx, circ.cy, circ.rx, circ.ry, 0, 0, 2 * Math.PI);
+  c.strokeStyle = "rgba(255, 234, 77, 0.9)";
+  c.lineWidth = 2.2;
+  c.stroke();
+  c.beginPath();
+  c.ellipse(circ.cx, circ.cy, circ.rx * 0.58, circ.ry * 0.58, 0, 0, 2 * Math.PI);
+  c.strokeStyle = "rgba(255, 234, 77, 0.35)";
+  c.setLineDash([4, 3]);
+  c.lineWidth = 1;
+  c.stroke();
+  c.setLineDash([]);
+  c.fillStyle = "rgba(255, 234, 77, 0.95)";
+  c.font = "bold 11px -apple-system, sans-serif";
+  c.textAlign = "center";
+  c.fillText(circ.label, circ.cx, circ.cy - 1);
+  c.fillStyle = "rgba(230, 200, 90, 0.85)";
+  c.font = "italic 9px -apple-system, sans-serif";
+  c.fillText(state.variant === "perimitral" ? "CW perimitral loop" : "CCW roof loop",
+             circ.cx, circ.cy + 12);
+
+  // Directional region labels around the circuit
+  c.font = "bold 10px -apple-system, sans-serif";
+  c.fillStyle = "rgba(200, 180, 180, 0.85)";
+  c.textAlign = "center";
+  if (state.variant === "perimitral") {
+    c.fillText("Anterior", circ.cx, circ.cy - circ.ry - 8);
+    c.fillText("Posterior", circ.cx, circ.cy + circ.ry + 14);
+    c.fillText("Septal", circ.cx - circ.rx - 20, circ.cy + 3);
+    c.fillText("Lateral", circ.cx + circ.rx + 20, circ.cy + 3);
+  } else {
+    c.fillText("Anterior roof", circ.cx, circ.cy - circ.ry - 8);
+    c.fillText("Posterior roof", circ.cx, circ.cy + circ.ry + 14);
+    c.fillText("Septal", circ.cx - circ.rx - 22, circ.cy + 3);
+    c.fillText("Lateral", circ.cx + circ.rx + 22, circ.cy + 3);
+  }
+
+  // --- Wavefront leading marker on the LA circuit ---
+  const wfAng = circ.entranceAngle + circ.direction * 2 * Math.PI * phase;
+  const wfX = circ.cx + circ.rx * Math.cos(wfAng);
+  const wfY = circ.cy + circ.ry * Math.sin(wfAng);
+  // Glow
+  const grad = c.createRadialGradient(wfX, wfY, 2, wfX, wfY, 22);
+  grad.addColorStop(0, "rgba(255, 255, 255, 0.95)");
+  grad.addColorStop(0.35, "rgba(255, 243, 160, 0.55)");
+  grad.addColorStop(1, "rgba(255, 243, 160, 0)");
+  c.fillStyle = grad;
+  c.beginPath();
+  c.arc(wfX, wfY, 22, 0, 2 * Math.PI);
+  c.fill();
+  c.beginPath();
+  c.arc(wfX, wfY, 6, 0, 2 * Math.PI);
+  c.fillStyle = "#ffffff";
+  c.fill();
+  c.strokeStyle = "rgba(255, 243, 160, 0.95)";
+  c.lineWidth = 2;
+  c.stroke();
+
+  // Direction arrow — short trailing arc along LA circuit ring
+  c.strokeStyle = "rgba(255, 234, 77, 0.9)";
+  c.lineWidth = 2.2;
+  c.lineCap = "round";
+  c.beginPath();
+  const arcSteps = 14;
+  const arcSpan = 0.55 * circ.direction;   // direction-aware
+  const rxArrow = circ.rx + 8, ryArrow = circ.ry + 8;
+  for (let i = 0; i <= arcSteps; i++) {
+    const a = wfAng - 0.08 * circ.direction - arcSpan * (i / arcSteps);
+    const x = circ.cx + rxArrow * Math.cos(a);
+    const y = circ.cy + ryArrow * Math.sin(a);
+    if (i === 0) c.moveTo(x, y);
+    else c.lineTo(x, y);
+  }
+  c.stroke();
+  // Arrowhead at leading tip
+  const headA = wfAng + 0.05 * circ.direction;
+  const hx = circ.cx + rxArrow * Math.cos(headA);
+  const hy = circ.cy + ryArrow * Math.sin(headA);
+  const tanA = headA + Math.PI / 2 * circ.direction;
+  c.fillStyle = "rgba(255, 234, 77, 0.95)";
+  c.beginPath();
+  c.moveTo(hx + 7 * Math.cos(headA + 0.25 * circ.direction), hy + 7 * Math.sin(headA + 0.25 * circ.direction));
+  c.lineTo(hx - 2 * Math.cos(tanA), hy - 2 * Math.sin(tanA));
+  c.lineTo(hx + 2 * Math.cos(tanA), hy + 2 * Math.sin(tanA));
+  c.closePath();
+  c.fill();
+
+  // User-highlight marker (set on click) — dashed ring at chosen angle
+  if (state.highlightAngle !== null) {
+    const ang = state.highlightAngle;
+    const rx = circ.rx + 10, ry = circ.ry + 10;
+    const hx2 = circ.cx + rx * Math.cos(ang);
+    const hy2 = circ.cy + ry * Math.sin(ang);
+    c.beginPath();
+    c.arc(hx2, hy2, 13, 0, 2 * Math.PI);
+    c.strokeStyle = "#ffea4d";
+    c.lineWidth = 2;
+    c.setLineDash([4, 3]);
+    c.stroke();
+    c.setLineDash([]);
+  }
+
+  // Atrial circuit hint
+  c.fillStyle = "#8b949e";
+  c.font = "italic 10px -apple-system, sans-serif";
+  c.textAlign = "center";
+  const hintText = state.variant === "perimitral"
+    ? "perimitral CW loop — around the mitral annulus"
+    : "LA roof CCW loop — between superior PVs";
+  c.fillText(hintText, 260, 370);
+
+  // --- Valve plane / AV junction separator ---
+  c.save();
+  c.strokeStyle = "rgba(180, 140, 90, 0.55)";
+  c.setLineDash([5, 4]);
+  c.lineWidth = 1.2;
+  c.beginPath();
+  c.moveTo(30, FL_VENT.valveY - 2);
+  c.lineTo(490, FL_VENT.valveY - 2);
+  c.stroke();
+  c.restore();
+  c.fillStyle = "rgba(200, 160, 110, 0.8)";
+  c.font = "italic 9px -apple-system, sans-serif";
+  c.textAlign = "right";
+  c.fillText("AV valve plane", 488, FL_VENT.valveY - 5);
+
+  // --- Conduction axis: AV node \u2192 His \u2192 LBB / RBB ---
+  // Resting / pre-activation look for each segment; override if wavefront is there.
+  function segActivity(qt, t0, t1) {
+    // returns 0 (idle), or rising/holding brightness 0..1 during the segment
+    if (qt < t0) return 0;
+    if (qt > t1) return Math.max(0, 1 - (qt - t1) / 200);  // linger briefly then fade
+    return 1;
+  }
+  // Timing relative to R peak, matching the ventricular seed scheme:
+  //   AV node fires:  qt in [-60, -35]
+  //   His bundle:     qt in [-35, -20]
+  //   LBB/RBB:        qt in [-20, -5]
+  const avLight  = segActivity(qt, -60, -35);
+  const hisLight = segActivity(qt, -35, -20);
+  const bbLight  = segActivity(qt, -20,  -5);
+
+  // His bundle line
+  c.save();
+  c.strokeStyle = `rgba(255, 220, 140, ${(0.35 + 0.55 * hisLight).toFixed(3)})`;
+  c.lineWidth = 2.6;
+  c.lineCap = "round";
+  c.shadowColor = hisLight > 0.2 ? "rgba(255, 230, 150, 0.9)" : "transparent";
+  c.shadowBlur = 8 * hisLight;
+  c.beginPath();
+  c.moveTo(FL_VENT.avX, FL_VENT.avY + 3);
+  c.lineTo(FL_VENT.hisX, FL_VENT.hisBotY);
+  c.stroke();
+  c.restore();
+
+  // Bundle branches
+  c.save();
+  c.strokeStyle = `rgba(200, 240, 255, ${(0.32 + 0.55 * bbLight).toFixed(3)})`;
+  c.lineWidth = 2.2;
+  c.lineCap = "round";
+  c.shadowColor = bbLight > 0.2 ? "rgba(180, 230, 255, 0.9)" : "transparent";
+  c.shadowBlur = 7 * bbLight;
+  // LBB (rightward toward LV septal endocardium)
+  c.beginPath();
+  c.moveTo(FL_VENT.hisX, FL_VENT.hisBotY);
+  c.lineTo(FL_VENT.lbbStartX, FL_VENT.lbbStartY);
+  c.lineTo(FL_VENT.lbbEndX, FL_VENT.lbbEndY);
+  c.stroke();
+  // RBB (leftward toward RV / moderator band)
+  c.beginPath();
+  c.moveTo(FL_VENT.hisX, FL_VENT.hisBotY);
+  c.lineTo(FL_VENT.rbbStartX, FL_VENT.rbbStartY);
+  c.lineTo(FL_VENT.rbbEndX, FL_VENT.rbbEndY);
+  c.stroke();
+  c.restore();
+
+  // AV node dot
+  c.save();
+  const avGlow = 4 + 4 * avLight;
+  const avCol = avLight > 0
+    ? `rgba(255, ${Math.round(220 + 30 * avLight)}, 110, 1)`
+    : "rgba(180, 150, 90, 0.8)";
+  const avGrad = c.createRadialGradient(FL_VENT.avX, FL_VENT.avY, 1, FL_VENT.avX, FL_VENT.avY, 18);
+  avGrad.addColorStop(0, avLight > 0.2 ? "rgba(255, 250, 180, 0.9)" : "rgba(255, 220, 140, 0.25)");
+  avGrad.addColorStop(1, "rgba(255, 220, 140, 0)");
+  c.fillStyle = avGrad;
+  c.beginPath();
+  c.arc(FL_VENT.avX, FL_VENT.avY, 18, 0, 2 * Math.PI);
+  c.fill();
+  c.fillStyle = avCol;
+  c.beginPath();
+  c.arc(FL_VENT.avX, FL_VENT.avY, avGlow, 0, 2 * Math.PI);
+  c.fill();
+  c.restore();
+
+  // --- Durrer seed flashes — DIRECT PORT of NSR drawCartoVentOverlay ---
+  // Each seed blinks bright yellow as its t0 arrives. Seeds use ventClock
+  // (QRS-onset-local), so we convert qt → ventClock = qt + 40 here.
+  {
+    const ventClock_qrs = qt + 40;
+    for (const s of VENT_SEEDS) {
+      const sinceT0 = ventClock_qrs - s.t0;
+      if (sinceT0 < -10 || sinceT0 > 40) continue;
+      let alpha = 0;
+      if (sinceT0 >= 0 && sinceT0 < 25) alpha = Math.max(0, 1 - sinceT0 / 25);
+      else if (sinceT0 < 0)             alpha = Math.max(0, 1 + sinceT0 / 10) * 0.3;
+      if (alpha <= 0.02) continue;
+      c.beginPath();
+      c.arc(s.x, s.y, 4 + 3 * alpha, 0, 2 * Math.PI);
+      c.fillStyle = `rgba(255, 240, 140, ${(0.35 + 0.6 * alpha).toFixed(3)})`;
+      c.fill();
+      c.strokeStyle = `rgba(255, 220, 100, ${(0.8 * alpha).toFixed(3)})`;
+      c.lineWidth = 1.4;
+      c.stroke();
+    }
+  }
+
+  // --- Purkinje tree pre-flash ---
+  // Bright white-blue tree that lights up just BEFORE the myocardium fires.
+  // This shows the viewer that the ventricles are driven by fast-conducting
+  // Purkinje delivery, not a rotating atrial-style wavefront.
+  // Window: peak at qt = -32 (≈2 ms before septum starts to depolarize).
+  function purkinjeFlash(qt) {
+    if (qt < -42 || qt > -18) return 0;
+    // Triangular envelope peaking at qt = -32
+    if (qt < -32) return (qt + 42) / 10;     // 0 → 1 over qt ∈ [-42, -32]
+    return (-18 - qt) / 14;                  // 1 → 0 over qt ∈ [-32, -18]
+  }
+  const purkLight = purkinjeFlash(qt);
+  c.save();
+  const purkBase = 0.09;   // resting faint outline of the tree
+  const purkBright = 0.96; // peak brightness during pre-flash
+  const purkAlpha = purkBase + (purkBright - purkBase) * purkLight;
+  c.strokeStyle = `rgba(225, 240, 255, ${purkAlpha.toFixed(3)})`;
+  c.lineWidth = 1.0 + 0.8 * purkLight;
+  c.lineCap = "round";
+  c.lineJoin = "round";
+  c.shadowColor = purkLight > 0.25 ? "rgba(225, 240, 255, 0.85)" : "transparent";
+  c.shadowBlur = 7 * purkLight;
+  for (const path of PURKINJE_PATHS) {
+    const pts = path.pts;
+    c.beginPath();
+    c.moveTo(pts[0][0], pts[0][1]);
+    for (let i = 1; i < pts.length; i++) {
+      c.lineTo(pts[i][0], pts[i][1]);
+    }
+    c.stroke();
+    // Tiny "terminal" dot at the distal end — brighter during flash
+    const last = pts[pts.length - 1];
+    c.beginPath();
+    c.arc(last[0], last[1], 1.4 + 1.4 * purkLight, 0, 2 * Math.PI);
+    c.fillStyle = `rgba(255, 255, 255, ${(0.25 + 0.7 * purkLight).toFixed(3)})`;
+    c.fill();
+  }
+  c.restore();
+  // Purkinje label (appears during the flash, then fades)
+  if (purkLight > 0.15) {
+    c.save();
+    c.fillStyle = `rgba(225, 240, 255, ${(0.4 + 0.55 * purkLight).toFixed(3)})`;
+    c.font = "italic 10px -apple-system, sans-serif";
+    c.textAlign = "center";
+    c.fillText("Purkinje fibers firing", 260, 452);
+    c.restore();
+  }
+
+  // Conduction labels
+  c.fillStyle = "rgba(220, 200, 140, 0.9)";
+  c.font = "bold 10px -apple-system, sans-serif";
+  c.textAlign = "left";
+  c.fillText("AV node", FL_VENT.avX + 12, FL_VENT.avY + 3);
+  c.fillStyle = "rgba(220, 220, 220, 0.75)";
+  c.font = "italic 9px -apple-system, sans-serif";
+  c.fillText("His", FL_VENT.hisX + 6, 422);
+  c.textAlign = "right";
+  c.fillText("RBB", FL_VENT.rbbEndX - 4, FL_VENT.rbbEndY - 4);
+  c.textAlign = "left";
+  c.fillText("LBB", FL_VENT.lbbEndX + 4, FL_VENT.lbbEndY - 4);
+
+  // Ventricular chamber labels (semi-transparent, like RA/LA)
+  c.font = "bold 22px -apple-system, Segoe UI, sans-serif";
+  c.fillStyle = "rgba(230, 237, 243, 0.28)";
+  c.textAlign = "center";
+  c.fillText("RV", FL_VENT.rvCx, FL_VENT.rvCy + 70);
+  c.fillText("LV", FL_VENT.lvCx, FL_VENT.lvCy + 72);
+  c.font = "bold 11px -apple-system, sans-serif";
+  c.fillStyle = "rgba(210, 180, 180, 0.85)";
+  c.fillText("IVS", FL_VENT.ivsCx, FL_VENT.ivsCy + 85);
+
+  // --- Descending spark along the conduction axis ---
+  // Shows a bright dot traveling AV → His → (LBB + RBB) during the QRS window.
+  function sparkOnSegment(x0, y0, x1, y1, t0, t1, qt) {
+    if (qt < t0 || qt > t1) return null;
+    const p = (qt - t0) / (t1 - t0);
+    return {
+      x: x0 + (x1 - x0) * p,
+      y: y0 + (y1 - y0) * p,
+      fade: Math.sin(Math.PI * p)
+    };
+  }
+  const sparks = [];
+  // AV → His
+  let s = sparkOnSegment(FL_VENT.avX, FL_VENT.avY + 3, FL_VENT.hisX, FL_VENT.hisBotY, -35, -18, qt);
+  if (s) sparks.push({ ...s, color: "rgba(255, 220, 140, 1)" });
+  // His → LBB end
+  s = sparkOnSegment(FL_VENT.hisX, FL_VENT.hisBotY, FL_VENT.lbbEndX, FL_VENT.lbbEndY, -20, 0, qt);
+  if (s) sparks.push({ ...s, color: "rgba(200, 240, 255, 1)" });
+  // His → RBB end
+  s = sparkOnSegment(FL_VENT.hisX, FL_VENT.hisBotY, FL_VENT.rbbEndX, FL_VENT.rbbEndY, -18, 4, qt);
+  if (s) sparks.push({ ...s, color: "rgba(200, 240, 255, 1)" });
+  for (const sp of sparks) {
+    c.save();
+    const grd = c.createRadialGradient(sp.x, sp.y, 1, sp.x, sp.y, 14);
+    grd.addColorStop(0, sp.color);
+    grd.addColorStop(1, "rgba(255,255,255,0)");
+    c.fillStyle = grd;
+    c.globalAlpha = 0.3 + 0.7 * sp.fade;
+    c.beginPath();
+    c.arc(sp.x, sp.y, 12, 0, 2 * Math.PI);
+    c.fill();
+    c.fillStyle = "#ffffff";
+    c.beginPath();
+    c.arc(sp.x, sp.y, 3, 0, 2 * Math.PI);
+    c.fill();
+    c.restore();
+  }
+
+  // --- QRS window banner (only visible when vents are depolarizing) ---
+  if (qt > -60 && qt < 80) {
+    c.save();
+    c.fillStyle = "rgba(255, 234, 77, 0.75)";
+    c.font = "bold 10px -apple-system, sans-serif";
+    c.textAlign = "center";
+    c.fillText("ventricular depolarization active", 260, 590);
+    c.restore();
+  }
+
+  // Phase banner + time (moved to very bottom)
+  c.fillStyle = "#ffea4d";
+  c.font = "bold 12px 'SF Mono', Consolas, monospace";
+  c.textAlign = "left";
+  c.fillText(`t = ${Math.round(tc).toString().padStart(3, " ")} / ${CL} ms`, 12, 595);
+  const wfMod = ((wfAng % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+  c.textAlign = "right";
+  c.fillText(cartoAngleToRegion(wfMod), 508, 595);
+}
+
+/* Convert a math angle (atan2 in screen coords with +y down) around the
+   LA reentrant circuit into a human-readable region name. */
+function cartoAngleToRegion(ang) {
+  // Screen atan2: 0=east(lateral), π/2=south, π=west(septal), -π/2=north
+  const deg = (((ang * 180 / Math.PI) % 360) + 360) % 360;
+  if (state.variant === "perimitral") {
+    // Perimitral ring (around MV). East=lateral, West=septal, N=anterior, S=posterior
+    if (deg < 30)   return "Lateral MV";
+    if (deg < 70)   return "Posterolateral MV";
+    if (deg < 115)  return "Posterior MV";
+    if (deg < 155)  return "Posteroseptal MV";
+    if (deg < 210)  return "Septal MV";
+    if (deg < 250)  return "Anteroseptal MV";
+    if (deg < 295)  return "Anterior MV";
+    if (deg < 335)  return "Anterolateral MV";
+    return "Lateral MV";
+  } else {
+    // Roof ring (between superior PVs)
+    if (deg < 45)   return "Lateral roof (LSPV)";
+    if (deg < 135)  return "Posterior roof";
+    if (deg < 225)  return "Septal roof (RSPV)";
+    if (deg < 315)  return "Anterior roof";
+    return "Lateral roof (LSPV)";
+  }
+}
+
+/* Wire the canvas scrub click handler (ran once from init) */
+function attachCartoClick() {
+  if (!cartoCanvas) return;
+  cartoCanvas.addEventListener("click", e => {
+    const rect = cartoCanvas.getBoundingClientRect();
+    const scaleX = CARTO_W / rect.width;
+    const scaleY = CARTO_H / rect.height;
+    const x = (e.clientX - rect.left) * scaleX;
+    const y = (e.clientY - rect.top) * scaleY;
+    const circ = getCircuit();
+    const dx = x - circ.cx, dy = y - circ.cy;
+    // accept clicks around the LA circuit ring (generous band)
+    const rxO = circ.rx + 28, ryO = circ.ry + 28;
+    const rxI = Math.max(6, circ.rx * 0.4), ryI = Math.max(6, circ.ry * 0.4);
+    const outer = (dx * dx) / (rxO * rxO) + (dy * dy) / (ryO * ryO);
+    const inner = (dx * dx) / (rxI * rxI) + (dy * dy) / (ryI * ryI);
+    if (outer > 1 || inner < 1) return;
+    const ang = Math.atan2(dy, dx);
+    state.highlightAngle = ang;
+    // phase along variant-aware circuit from its entranceAngle
+    let raw = (ang - circ.entranceAngle) * circ.direction;
+    let angPhase = ((raw % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+    const phase = angPhase / (2 * Math.PI);
+    state.highlightPhase = phase;
+    state.timeMs = phase * state.cycleLengthMs;
+    state.playing = false;
+    document.getElementById("btn-play").textContent = "\u25B6 Play";
+  });
+}
+
+/* Back-compat stub called from init */
+function buildAtrium() {
+  buildCartoMap();
+  attachCartoClick();
+}
+
+function updateAtrium() {
+  drawCartoMap();
+  const CL = state.cycleLengthMs;
+  const phase = ((state.timeMs / CL) % 1 + 1) % 1;
+  const circ = getCircuit();
+  const wfAng = circ.entranceAngle + circ.direction * 2 * Math.PI * phase;
+  const wfMod = ((wfAng % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+  document.getElementById("phase-ms").textContent =
+    (phase * CL).toFixed(0) + " / " + CL + " ms";
+  document.getElementById("region-label").textContent = cartoAngleToRegion(wfMod);
+  document.getElementById("cl-display").textContent = CL + " ms";
+  const aRate = Math.round(60000 / CL);
+  document.getElementById("rate-display").textContent = aRate + " bpm";
+  document.getElementById("av-display").textContent = state.avRatio + ":1";
+  document.getElementById("vrate-display").textContent = Math.round(aRate / state.avRatio) + " bpm";
+}
+
+/* ============================================================
+   FOUR-CHAMBER SVG — beginner-friendly anterior view
+   ============================================================ */
+function buildFourChamber() {
+  const svg = document.getElementById("four-chamber-map");
+  svg.innerHTML = "";
+
+  const defs = svgEl("defs");
+  defs.innerHTML = `
+    <filter id="fc-glow" x="-80%" y="-80%" width="260%" height="260%">
+      <feGaussianBlur stdDeviation="4" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <filter id="fc-softglow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="2.2" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <linearGradient id="fcVesselGrad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%"   stop-color="#1f3348"/>
+      <stop offset="45%"  stop-color="#3a5c7c"/>
+      <stop offset="55%"  stop-color="#3a5c7c"/>
+      <stop offset="100%" stop-color="#1f3348"/>
+    </linearGradient>
+    <radialGradient id="fcPericardium" cx="50%" cy="50%" r="70%">
+      <stop offset="80%" stop-color="rgba(0,0,0,0)"/>
+      <stop offset="100%" stop-color="rgba(0,0,0,0.35)"/>
+    </radialGradient>
+  `;
+  svg.appendChild(defs);
+
+  // Title
+  const title = svgEl("text", {x: 260, y: 22, "text-anchor": "middle", fill: "#8b949e", "font-size": 12});
+  title.textContent = "Four-chamber view — anterior projection";
+  svg.appendChild(title);
+  const rLbl = svgEl("text", {x: 18, y: 26, fill: "#6a7884", "font-size": 10});
+  rLbl.textContent = "Patient's R →";
+  svg.appendChild(rLbl);
+  const lLbl = svgEl("text", {x: 502, y: 26, fill: "#6a7884", "font-size": 10, "text-anchor": "end"});
+  lLbl.textContent = "← Patient's L";
+  svg.appendChild(lLbl);
+
+  // Great vessels: SVC (into RA) + pulmonary veins (into LA)
+  const svc = svgEl("path", {
+    d: "M 130 8 L 130 62 Q 155 80 182 62 L 182 8 Z",
+    fill: "url(#fcVesselGrad)", stroke: "#5989b8", "stroke-width": 1.4
+  });
+  svg.appendChild(svc);
+  const svcLbl = svgEl("text", {x: 156, y: 38, fill: "#9bb7d0", "font-size": 10, "text-anchor": "middle", "font-weight": 600});
+  svcLbl.textContent = "SVC";
+  svg.appendChild(svcLbl);
+
+  const pv = svgEl("path", {
+    d: "M 338 8 L 338 62 Q 365 80 392 62 L 392 8 Z",
+    fill: "url(#fcVesselGrad)", stroke: "#5989b8", "stroke-width": 1.4
+  });
+  svg.appendChild(pv);
+  const pvLbl = svgEl("text", {x: 365, y: 38, fill: "#9bb7d0", "font-size": 10, "text-anchor": "middle", "font-weight": 600});
+  pvLbl.textContent = "PV";
+  svg.appendChild(pvLbl);
+
+  // IVC (enters RA from below-right of RA, but on a 4-chamber cut we'll put it at bottom of RA)
+  const ivc = svgEl("path", {
+    d: "M 80 258 L 130 258 Q 140 282 130 300 L 80 300 Z",
+    fill: "url(#fcVesselGrad)", stroke: "#5989b8", "stroke-width": 1.3
+  });
+  svg.appendChild(ivc);
+  const ivcLbl = svgEl("text", {x: 95, y: 283, fill: "#9bb7d0", "font-size": 10, "font-weight": 600});
+  ivcLbl.textContent = "IVC";
+  svg.appendChild(ivcLbl);
+
+  // === RA === — STROKE-ONLY (silhouette only). Fill is painted by
+  // the atrial-canvas layer behind the SVG so the F-wave activation
+  // shows up as a smooth wavefront with no central black cavity.
+  const ra = svgEl("path", {
+    d: "M 248 62 C 200 48, 132 55, 92 100 C 62 140, 58 198, 82 238 C 105 258, 142 254, 180 254 L 248 254 Z",
+    fill: "none", stroke: "#6a3038", "stroke-width": 1.8,
+    id: "fc-ra"
+  });
+  svg.appendChild(ra);
+
+  // === LA === — STROKE-ONLY. Same rationale as RA: the LA reentrant
+  // wavefront paints from the canvas layer, so a solid SVG fill would
+  // just hide it.
+  const la = svgEl("path", {
+    d: "M 272 62 C 320 48, 388 55, 428 100 C 458 140, 462 198, 438 238 C 415 258, 378 254, 340 254 L 272 254 Z",
+    fill: "none", stroke: "#6a3038", "stroke-width": 1.8,
+    id: "fc-la"
+  });
+  svg.appendChild(la);
+
+  // === IAS (interatrial septum) === — soft baseline tint that's only
+  // mildly darker than the atria so it reads as a septum, not a black
+  // hole between chambers (matches the NSR convention).
+  const ias = svgEl("path", {
+    d: "M 248 62 L 272 62 L 272 254 L 248 254 Z",
+    fill: "rgb(92,32,40)", stroke: "#6a3038", "stroke-width": 1.3,
+    id: "fc-ias"
+  });
+  svg.appendChild(ias);
+  const fossa = svgEl("ellipse", {
+    cx: 260, cy: 155, rx: 8, ry: 18,
+    fill: "#1a0f12", stroke: "#6a3d44", "stroke-width": 1,
+    "stroke-dasharray": "2,2", opacity: 0.85
+  });
+  svg.appendChild(fossa);
+
+  // Chamber labels (atrial)
+  const raLbl = svgEl("text", {x: 145, y: 160, "text-anchor": "middle", fill: "#f4a0aa", "font-size": 22, "font-weight": 800, opacity: 0.9});
+  raLbl.textContent = "RA";
+  svg.appendChild(raLbl);
+  const laLbl = svgEl("text", {x: 375, y: 160, "text-anchor": "middle", fill: "#f4a0aa", "font-size": 22, "font-weight": 800, opacity: 0.9});
+  laLbl.textContent = "LA";
+  svg.appendChild(laLbl);
+  const iasLbl = svgEl("text", {x: 260, y: 255, "text-anchor": "middle", fill: "#9d7079", "font-size": 9, "font-style": "italic", "font-weight": 600});
+  iasLbl.textContent = "IAS";
+  svg.appendChild(iasLbl);
+
+  // Flutter orbit marker inside LA — hints at the LA reentrant loop.
+  // Initial coords are overwritten each frame by updateFourChamber().
+  const orbit = svgEl("circle", {
+    cx: 355, cy: 200, r: 7,
+    fill: "#ffffff", stroke: "#fff3a0", "stroke-width": 2.5,
+    filter: "url(#fc-glow)",
+    id: "fc-orbit"
+  });
+  svg.appendChild(orbit);
+
+  // === VENTRICLE GROUP (for contraction scaling) ===
+  const ventGroup = svgEl("g", {id: "fc-vent-group"});
+
+  // RV — STROKE-ONLY silhouette. Fill is painted by the
+  // ventricular-wavefront canvas behind the SVG (Durrer-seeded
+  // depol → plateau → repol). No more black cavity look.
+  const rv = svgEl("path", {
+    d: "M 245 262 L 180 262 C 120 268, 70 300, 55 370 C 50 418, 90 442, 148 446 L 245 446 Z",
+    fill: "none", stroke: "#7a3640", "stroke-width": 2.4,
+    id: "fc-rv"
+  });
+  ventGroup.appendChild(rv);
+
+  // LV — STROKE-ONLY, thicker stroke to suggest the heavier
+  // myocardial wall. Fill is canvas-painted.
+  const lv = svgEl("path", {
+    d: "M 275 262 L 345 262 C 405 268, 458 304, 472 370 C 478 425, 420 456, 370 458 L 275 458 Z",
+    fill: "none", stroke: "#8a3a44", "stroke-width": 2.8,
+    id: "fc-lv"
+  });
+  ventGroup.appendChild(lv);
+
+  // IVS — twin thin strokes marking the septal midline (no fill).
+  // The canvas layer fills the IVS region a touch dimmer than the
+  // free walls so it still reads as a septum.
+  ventGroup.appendChild(svgEl("path", {
+    d: "M 260 262 L 275 262 L 272 440 L 258 440 Z",
+    fill: "none", stroke: "#8a3a44", "stroke-width": 0.8, opacity: 0.6,
+    id: "fc-ivs-left"
+  }));
+  ventGroup.appendChild(svgEl("path", {
+    d: "M 245 262 L 260 262 L 258 440 L 248 440 Z",
+    fill: "none", stroke: "#7a3640", "stroke-width": 0.8, opacity: 0.6,
+    id: "fc-ivs-right"
+  }));
+
+  // ---- Purkinje network inside ventricles (scales with contraction) ----
+  // LAF — Left anterior fascicle (curves from LBB down-out into LV anterior)
+  ventGroup.appendChild(svgEl("path", {
+    d: "M 275 298 L 290 320 L 305 345 L 320 370 L 340 395 L 370 420 L 400 435 L 430 440",
+    fill: "none", stroke: "#c0f0ff", "stroke-width": 1.3, "stroke-linecap": "round",
+    opacity: 0.25, id: "fc-laf"
+  }));
+  // LPF — Left posterior fascicle (thicker, goes down-apical)
+  ventGroup.appendChild(svgEl("path", {
+    d: "M 275 310 L 288 340 L 298 370 L 305 400 L 310 425 L 315 445",
+    fill: "none", stroke: "#c0f0ff", "stroke-width": 1.3, "stroke-linecap": "round",
+    opacity: 0.25, id: "fc-lpf"
+  }));
+  // Left septal fibers
+  ventGroup.appendChild(svgEl("path", {
+    d: "M 280 310 L 268 320 M 283 330 L 270 340 M 286 355 L 272 368 M 288 390 L 272 405",
+    fill: "none", stroke: "#c0f0ff", "stroke-width": 1.1,
+    opacity: 0.3, id: "fc-lseptal"
+  }));
+  // LV Purkinje terminal branches (fine mesh)
+  ventGroup.appendChild(svgEl("path", {
+    d: "M 330 378 L 345 385 M 345 405 L 360 415 M 370 428 L 385 438 M 395 438 L 415 446 M 400 410 L 420 420 M 380 388 L 395 398",
+    fill: "none", stroke: "#c0f0ff", "stroke-width": 1.2, "stroke-linecap": "round",
+    opacity: 0.25, id: "fc-purk-lv"
+  }));
+  // RBB trunk — descends RV side of IVS
+  ventGroup.appendChild(svgEl("path", {
+    d: "M 251 298 L 252 330 L 252 365 L 251 395",
+    fill: "none", stroke: "#c0f0ff", "stroke-width": 1.4, "stroke-linecap": "round",
+    opacity: 0.3, id: "fc-rbb"
+  }));
+  // Moderator band — jumps across to RV free wall
+  ventGroup.appendChild(svgEl("path", {
+    d: "M 251 395 Q 210 415 170 412",
+    fill: "none", stroke: "#c0f0ff", "stroke-width": 1.5, "stroke-linecap": "round",
+    opacity: 0.35, id: "fc-modband"
+  }));
+  // RV Purkinje terminal branches
+  ventGroup.appendChild(svgEl("path", {
+    d: "M 170 412 L 150 420 L 130 428 M 170 412 L 135 400 L 110 390 M 170 412 L 155 435 L 135 440 M 170 412 L 195 422 L 215 430 M 170 412 L 180 390 L 185 370",
+    fill: "none", stroke: "#c0f0ff", "stroke-width": 1.2, "stroke-linecap": "round",
+    opacity: 0.25, id: "fc-purk-rv"
+  }));
+
+  svg.appendChild(ventGroup);
+
+  // Chamber labels for ventricles (outside group so they don't scale)
+  const rvLbl = svgEl("text", {x: 140, y: 365, "text-anchor": "middle", fill: "#f46070", "font-size": 24, "font-weight": 800, opacity: 0.9});
+  rvLbl.textContent = "RV";
+  svg.appendChild(rvLbl);
+  const lvLbl = svgEl("text", {x: 395, y: 370, "text-anchor": "middle", fill: "#f46070", "font-size": 28, "font-weight": 800, opacity: 0.9});
+  lvLbl.textContent = "LV";
+  svg.appendChild(lvLbl);
+  const ivsLbl = svgEl("text", {x: 260, y: 355, "text-anchor": "middle", fill: "#9d7079", "font-size": 10, "font-style": "italic", "font-weight": 600});
+  ivsLbl.textContent = "IVS";
+  svg.appendChild(ivsLbl);
+
+  // === VALVES (atrioventricular) ===
+  const tv = svgEl("path", {
+    d: "M 82 254 Q 165 262 245 254",
+    fill: "none", stroke: "#d4b86c", "stroke-width": 2.4, "stroke-dasharray": "5,3",
+    id: "fc-tv"
+  });
+  svg.appendChild(tv);
+  const mv = svgEl("path", {
+    d: "M 275 254 Q 358 262 438 254",
+    fill: "none", stroke: "#d4b86c", "stroke-width": 2.4, "stroke-dasharray": "5,3",
+    id: "fc-mv"
+  });
+  svg.appendChild(mv);
+  const tvLbl = svgEl("text", {x: 160, y: 277, "text-anchor": "middle", fill: "#c4a86c", "font-size": 10, "font-style": "italic", "font-weight": 600});
+  tvLbl.textContent = "TV";
+  svg.appendChild(tvLbl);
+  const mvLbl = svgEl("text", {x: 358, y: 277, "text-anchor": "middle", fill: "#c4a86c", "font-size": 10, "font-style": "italic", "font-weight": 600});
+  mvLbl.textContent = "MV";
+  svg.appendChild(mvLbl);
+
+  // === AV node (at the atrial side of the septum, just above valve plane) ===
+  const avnode = svgEl("circle", {
+    cx: 253, cy: 246, r: 5,
+    fill: "rgb(140,100,50)", stroke: "#d4a04c", "stroke-width": 1.6,
+    filter: "url(#fc-softglow)",
+    id: "fc-avnode"
+  });
+  svg.appendChild(avnode);
+  const avLbl = svgEl("text", {x: 238, y: 240, fill: "#d4a04c", "font-size": 9, "text-anchor": "end", "font-style": "italic", "font-weight": 600});
+  avLbl.textContent = "AV node";
+  svg.appendChild(avLbl);
+
+  // His bundle (short segment from AV node into IVS)
+  svg.appendChild(svgEl("path", {
+    d: "M 258 252 L 260 280",
+    fill: "none", stroke: "#ffb84d", "stroke-width": 2.4, "stroke-linecap": "round",
+    opacity: 0.35, id: "fc-his"
+  }));
+  const hisLbl = svgEl("text", {x: 275, y: 272, fill: "#ffb84d", "font-size": 9, "font-style": "italic", "font-weight": 600});
+  hisLbl.textContent = "His";
+  svg.appendChild(hisLbl);
+
+  // LBB main trunk — descends on LV side
+  svg.appendChild(svgEl("path", {
+    d: "M 262 282 L 270 292 L 278 306",
+    fill: "none", stroke: "#c0f0ff", "stroke-width": 2.4, "stroke-linecap": "round",
+    opacity: 0.4, id: "fc-lbb"
+  }));
+  const lbbLbl = svgEl("text", {x: 295, y: 297, fill: "#9de6ff", "font-size": 9, "font-style": "italic", "font-weight": 700});
+  lbbLbl.textContent = "LBB";
+  svg.appendChild(lbbLbl);
+
+  // RBB stub — from His to RBB trunk entry
+  svg.appendChild(svgEl("path", {
+    d: "M 258 282 L 253 294 L 251 308",
+    fill: "none", stroke: "#c0f0ff", "stroke-width": 2.0, "stroke-linecap": "round",
+    opacity: 0.35, id: "fc-rbb-stub"
+  }));
+  const rbbLbl = svgEl("text", {x: 225, y: 300, fill: "#9de6ff", "font-size": 9, "font-style": "italic", "font-weight": 700, "text-anchor": "end"});
+  rbbLbl.textContent = "RBB";
+  svg.appendChild(rbbLbl);
+
+  // Fascicle labels
+  const lafLbl = svgEl("text", {x: 415, y: 445, fill: "#9de6ff", "font-size": 9, "font-style": "italic"});
+  lafLbl.textContent = "LAF"; svg.appendChild(lafLbl);
+  const lpfLbl = svgEl("text", {x: 322, y: 455, fill: "#9de6ff", "font-size": 9, "font-style": "italic"});
+  lpfLbl.textContent = "LPF"; svg.appendChild(lpfLbl);
+  const mbLbl = svgEl("text", {x: 180, y: 405, fill: "#9de6ff", "font-size": 9, "font-style": "italic"});
+  mbLbl.textContent = "mod band"; svg.appendChild(mbLbl);
+
+  // QRS flash indicator — expanding ring emitted from apex on each QRS
+  const qrsFlash = svgEl("circle", {
+    cx: 260, cy: 440, r: 0, fill: "none",
+    stroke: "rgba(255,200,100,0.0)", "stroke-width": 3,
+    id: "fc-qrs-flash"
+  });
+  svg.appendChild(qrsFlash);
+
+  // Traveling sparks — atrial (fc-his lives in SVG top-layer, so its spark
+  // parent must also be top-layer so getPointAtLength sees the same coords)
+  const atrialSparks = svgEl("g", {id: "fc-sparks-atrial"});
+  svg.appendChild(atrialSparks);
+  // Ventricular sparks go inside vent group so they scale during contraction
+  const ventSparks = svgEl("g", {id: "fc-sparks-vent"});
+  ventGroup.appendChild(ventSparks);
+
+  // Ventricular conduction-system sparks — DIRECT PORT of NSR's SPARK_DEFS
+  // (the ventricular subset only; flutter's atrial sparks come from the
+  // flutter orbit, not from fast-tract defs).
+  //
+  // NSR uses absolute cycle time `tc` (QRS_ONSET = 170). Flutter uses
+  // `ventClock` = tc - QRS_ONSET, so every t0/t1 is shifted by -170.
+  // Result: sparks fire in the PR-tail (ventClock ∈ [-30, 0]) and the
+  // distal Purkinje mesh trails into early QRS (ventClock ∈ [0, 14]).
+  // This gives the "signal arrives → muscle ignites" ordering that
+  // makes ventricular depolarization visually meaningful.
+  //
+  // NOTE: His/LBB/RBB-stub paths live at the TOP of the SVG (outside
+  // fc-vent-group), so their sparks must be parented to atrialSparks —
+  // if they were in ventSparks, getPointAtLength would return
+  // contracted-local coords while the spark circle stayed in the
+  // uncontracted parent, and the spark would slide off the path
+  // during systole.
+  const FL_SPARK_DEFS = [
+    // --- AV-His-bundle system (PR-tail firing; ends just before QRS) ---
+    { id: "fc-his",       t0: -30, t1: -18, color: "#ffd480", r: 5, parent: atrialSparks },
+    { id: "fc-lbb",       t0: -24, t1: -10, color: "#b8f0ff", r: 5, parent: atrialSparks },
+    { id: "fc-rbb-stub",  t0: -24, t1:  -8, color: "#b8f0ff", r: 5, parent: atrialSparks },
+    // --- Purkinje delivery: finishes at QRS onset (ventClock=0) so
+    //     the myocardium sees signal arrive, THEN ignites ---
+    { id: "fc-rbb",       t0: -18, t1:   0, color: "#b8f0ff", r: 4, parent: ventSparks },
+    { id: "fc-laf",       t0: -16, t1:  -2, color: "#b8f0ff", r: 4, parent: ventSparks },
+    { id: "fc-lpf",       t0: -16, t1:   0, color: "#b8f0ff", r: 4, parent: ventSparks },
+    { id: "fc-modband",   t0: -12, t1:   0, color: "#c8f4ff", r: 4, parent: ventSparks },
+    // --- Terminal Purkinje mesh: sparks arriving at endocardium just
+    //     before QRS onset; a few trail into early QRS to show the
+    //     distal Purkinje network still firing as muscle ignites ---
+    { id: "fc-purk-lv",   t0:  -8, t1:   6, color: "#d8f8ff", r: 3, parent: ventSparks, tail: 0.15 },
+    { id: "fc-purk-lv",   t0:  -4, t1:  10, color: "#d8f8ff", r: 3, parent: ventSparks, tail: 0.40 },
+    { id: "fc-purk-lv",   t0:   0, t1:  14, color: "#d8f8ff", r: 3, parent: ventSparks, tail: 0.70 },
+    { id: "fc-purk-rv",   t0:  -8, t1:   6, color: "#d8f8ff", r: 3, parent: ventSparks, tail: 0.20 },
+    { id: "fc-purk-rv",   t0:  -2, t1:  12, color: "#d8f8ff", r: 3, parent: ventSparks, tail: 0.55 },
+  ];
+  for (const s of FL_SPARK_DEFS) {
+    const c = svgEl("circle", {
+      cx: 0, cy: 0, r: s.r,
+      fill: s.color, opacity: 0,
+      filter: "url(#fc-glow)"
+    });
+    c.dataset.pathId = s.id;
+    c.dataset.t0 = s.t0;
+    c.dataset.t1 = s.t1;
+    c.dataset.r = s.r;
+    if (s.tail !== undefined) c.dataset.tail = s.tail;
+    s.parent.appendChild(c);
+  }
+
+  // Footer hint
+  const hint = svgEl("text", {x: 260, y: 474, "text-anchor": "middle", fill: "#8b949e", "font-size": 10, "font-style": "italic"});
+  hint.textContent = "bright sparks = His \u2192 bundle branches \u2192 Purkinje \u2192 ventricular myocardium";
+  svg.appendChild(hint);
+
+  // ---- Wavefront canvases (behind the SVG) ----
+  // The SVG above carries only silhouette strokes + Purkinje + labels.
+  // Chamber INTERIORS are painted on canvases so we get a smooth
+  // pixel-by-pixel wavefront and never a black cavity.
+  buildFcAtrialCanvas();
+  buildFcVentCanvas();
+  window.addEventListener("resize", () => {
+    resizeFcAtrialCanvas();
+    resizeFcVentCanvas();
+  });
+}
+
+/* Move sparks along their SVG paths. ventClock = time since QRS onset
+   (ms). Spark t0/t1 values are in the same ventClock frame, ported
+   directly from NSR's SPARK_DEFS minus TIM.QRS_ONSET (=170). */
+function updateFluterSparks(ventClock) {
+  for (const groupId of ["fc-sparks-atrial", "fc-sparks-vent"]) {
+    const g = document.getElementById(groupId);
+    if (!g) continue;
+    const children = g.children;
+    for (let i = 0; i < children.length; i++) {
+      const c = children[i];
+      const pathId = c.dataset.pathId;
+      const t0 = +c.dataset.t0;
+      const t1 = +c.dataset.t1;
+      const rBase = +c.dataset.r;
+      let p = (ventClock - t0) / (t1 - t0);
+      if (c.dataset.tail !== undefined) {
+        const tail = +c.dataset.tail;
+        p = tail + (1 - tail) * p;
+      }
+      if (p < 0 || p > 1 || ventClock < t0 || ventClock > t1) {
+        c.setAttribute("opacity", "0");
+        continue;
+      }
+      const path = document.getElementById(pathId);
+      if (!path || !path.getTotalLength) { c.setAttribute("opacity", "0"); continue; }
+      const L = path.getTotalLength();
+      let pt;
+      try { pt = path.getPointAtLength(p * L); } catch (e) { continue; }
+      const fade = Math.sin(Math.PI * Math.min(1, Math.max(0, (ventClock - t0) / (t1 - t0))));
+      c.setAttribute("cx", pt.x.toFixed(2));
+      c.setAttribute("cy", pt.y.toFixed(2));
+      c.setAttribute("opacity", fade.toFixed(3));
+      c.setAttribute("r", (rBase * (0.6 + 0.5 * fade)).toFixed(2));
+    }
+  }
+}
+
+function updateFourChamber() {
+  const phase = ((state.timeMs / state.cycleLengthMs) % 1 + 1) % 1;
+
+  // --- Atrial pulsing (SVG stroke only) ---
+  // Atypical flutter: LA is the DRIVER (bright first), RA lags via
+  // Bachmann's bundle. The canvas-painted atrial wavefront already
+  // carries the per-pixel activation color; here we just flex the
+  // silhouette stroke so the OUTLINE brightens in step.
+  function phaseBump(phase, center, width) {
+    let d = phase - center;
+    if (d > 0.5) d -= 1; else if (d < -0.5) d += 1;
+    return Math.exp(-(d * d) / (width * width));
+  }
+  const laAct = phaseBump(phase, 0.65, 0.18);
+  const raAct = phaseBump(phase, 0.95, 0.22);
+  const raEl = document.getElementById("fc-ra");
+  const laEl = document.getElementById("fc-la");
+  const iasEl = document.getElementById("fc-ias");
+  if (raEl) raEl.setAttribute("stroke", mixColor([106, 48, 56], [255, 120, 130], raAct));
+  if (laEl) laEl.setAttribute("stroke", mixColor([106, 48, 56], [255, 120, 130], laAct));
+  if (iasEl) iasEl.setAttribute("fill", mixColor([92, 32, 40], [220, 85, 95], Math.max(raAct, laAct)));
+
+  // Canvas atrial wavefront paints the chamber interior (no cavity).
+  drawFcAtrialCanvas(phase);
+
+  // --- QRS / ventricular timing ---
+  const CL = state.cycleLengthMs;
+  const qrsPeriod = state.avRatio * CL;
+  // Fixed AV-nodal delay — see AV_FIXED_DELAY above. This keeps conducted-beat
+  // PR intervals physiologic across all flutter rates.
+  const qrsOffset = AV_WAVE_ARRIVAL_PHASE * CL + AV_FIXED_DELAY;
+  const t = state.timeMs;
+  const sinceR = (((t - qrsOffset) % qrsPeriod) + qrsPeriod) % qrsPeriod;
+  const untilR = qrsPeriod - sinceR;
+  // QRS-local signed time: 0 = R peak; negative = pre-R, positive = post-R.
+  // Used to drive conduction-system depolarization envelopes / sparks.
+  const qt = sinceR > qrsPeriod / 2 ? sinceR - qrsPeriod : sinceR;
+
+  // --- Ventricular wavefront (canvas layer behind SVG) ---
+  // Atrial flutter is supraventricular → conducted ventricular response
+  // should look IDENTICAL to NSR. We therefore pass ventClock (time
+  // since QRS onset) to NSR's ported drawFcVentCanvas.
+  //
+  // ventClock = qt + 40  because NSR's R_PEAK (210) is 40 ms after
+  // QRS_ONSET (170). At ventClock=0 the first myocardial cell ignites
+  // (Durrer t=0); at ventClock=40 the R peak occurs.
+  const ventClock = qt + 40;
+  drawFcVentCanvas(ventClock);
+
+  // Silhouette stroke brightens in lock-step with ventricular depol.
+  let vDep = 0;
+  if (sinceR < 80) vDep = sinceR / 80;
+  else if (sinceR < 380) vDep = Math.max(0, 1 - (sinceR - 80) / 300);
+  const vStrokeFill = mixColor([138, 58, 68], [250, 150, 120], vDep);
+  const rvEl = document.getElementById("fc-rv");
+  const lvEl = document.getElementById("fc-lv");
+  if (rvEl) rvEl.setAttribute("stroke", vStrokeFill);
+  if (lvEl) lvEl.setAttribute("stroke", vStrokeFill);
+
+  // --- Mechanical contraction (lags electrical by ~40ms, peaks ~200ms, relaxes by 400ms) ---
+  let mech = 0;
+  if (sinceR > 40 && sinceR < 420) {
+    const mt = (sinceR - 40) / 380;
+    mech = Math.sin(mt * Math.PI);
+  }
+  const scale = 1 - 0.10 * mech;
+  const cx = 260, cy = 255;  // anchor at AV-valve plane so apex moves up during systole
+  const tf = `translate(${cx},${cy}) scale(${scale.toFixed(4)}) translate(${-cx},${-cy})`;
+  const vg = document.getElementById("fc-vent-group");
+  if (vg) vg.setAttribute("transform", tf);
+  // Apply the same scale to the ventricular canvas layer so the
+  // wavefront fill shrinks in lock-step with the SVG silhouette.
+  if (fcVentCanvas) fcVentCanvas.style.transform = `scale(${scale.toFixed(4)})`;
+
+  // --- AV node glow (fires just before QRS — models conduction delay) ---
+  // Glow peaks 40–0ms BEFORE the R peak, then fades during QRS
+  let avGlow = 0;
+  if (untilR < 60) avGlow = 1 - untilR / 60;          // ramp up as we approach R
+  else if (sinceR < 80) avGlow = 1 - sinceR / 80;     // fade during QRS
+  avGlow = Math.max(0, Math.min(1, avGlow));
+
+  const avCol = mixColor([140, 100, 50], [255, 240, 110], avGlow);
+  const avEl = document.getElementById("fc-avnode");
+  if (avEl) {
+    avEl.setAttribute("fill", avCol);
+    avEl.setAttribute("r", (5 + 3 * avGlow).toFixed(2));
+  }
+  // --- Conduction-system depolarization envelopes (PORTED FROM NSR ENV) ---
+  // Centers are NSR's ENV peak times minus TIM.QRS_ONSET (170), so every
+  // peak is expressed in the same ventClock frame we use everywhere else:
+  //     NSR.HIS_PEAK       = 145  → ventClock = -25
+  //     NSR.LBB_PEAK       = 152  → ventClock = -18
+  //     NSR.RBB_PEAK       = 155  → ventClock = -15
+  //     NSR.LAF_PEAK       = 158  → ventClock = -12
+  //     NSR.LPF_PEAK       = 163  → ventClock =  -7
+  //     NSR.MOD_BAND_PEAK  = 162  → ventClock =  -8
+  //     NSR.PURK_LV_PEAK   = 166  → ventClock =  -4
+  //     NSR.PURK_RV_PEAK   = 168  → ventClock =  -2
+  //     NSR lSeptal        = 176  → ventClock =   6   (hardcoded in NSR ENV)
+  // Widths match NSR's gauss() widths. The fc-rbb (distal right bundle,
+  // inside the vent group) doesn't have a dedicated NSR envelope — it
+  // reuses ENV.rbb (width 6, peak at RBB_PEAK=155).
+  function gauss(x, c, w) {
+    const d = (x - c) / w;
+    return Math.exp(-d * d);
+  }
+  const baseDim = 0.22;
+  const peakBright = 0.95;
+  function condOpacity(vc, c, w) {
+    return baseDim + (peakBright - baseDim) * gauss(vc, c, w);
+  }
+  const condSet = [
+    // AV-His-bundle axis (atrial-group parent; fire during PR-tail)
+    ["fc-his",      -25,  6],
+    ["fc-lbb",      -18,  6],
+    ["fc-rbb-stub", -15,  6],
+    // Ventricular conduction network (inside fc-vent-group → scales with systole)
+    ["fc-rbb",      -15,  6],   // distal RBB follows its stub
+    ["fc-laf",      -12,  8],
+    ["fc-lpf",       -7,  9],
+    ["fc-lseptal",    6,  8],   // NSR hardcoded peak 176
+    ["fc-modband",   -8,  7],
+    ["fc-purk-lv",   -4, 12],
+    ["fc-purk-rv",   -2, 12],
+  ];
+  for (const [id, c, w] of condSet) {
+    const el = document.getElementById(id);
+    if (!el) continue;
+    el.setAttribute("opacity", condOpacity(ventClock, c, w).toFixed(3));
+  }
+
+  // Traveling sparks along the conduction paths — same ventClock frame
+  // as the envelopes and the ventricular canvas.
+  updateFluterSparks(ventClock);
+
+  // --- QRS flash ring (visual punctuation) ---
+  const flash = document.getElementById("fc-qrs-flash");
+  if (flash) {
+    if (sinceR < 260) {
+      const ft = sinceR / 260;
+      flash.setAttribute("r", (15 + 95 * ft).toFixed(1));
+      flash.setAttribute("stroke", `rgba(255,200,100,${(0.55 * (1 - ft)).toFixed(3)})`);
+    } else {
+      flash.setAttribute("stroke", "rgba(255,200,100,0)");
+    }
+  }
+
+  // --- Flutter orbit marker — variant-aware LA circuit (in 4-chamber coords) ---
+  // The 4-chamber SVG is 520×480 with LA at (272..438)×(62..254).
+  //   Perimitral: orbit around mitral annulus (MV ring is at y≈254, sits in lower LA)
+  //   Roof:       orbit around LA roof between superior PVs (upper LA)
+  let orbitCx, orbitCy, orbitRx, orbitRy, orbitDir;
+  if (state.variant === "perimitral") {
+    orbitCx = 355; orbitCy = 200; orbitRx = 50; orbitRy = 40;
+    orbitDir = -1;   // clockwise on screen
+  } else {
+    orbitCx = 355; orbitCy = 110; orbitRx = 55; orbitRy = 26;
+    orbitDir = +1;   // counter-clockwise on screen
+  }
+  const orbitAng = -Math.PI / 2 + orbitDir * 2 * Math.PI * phase;
+  const ox = orbitCx + orbitRx * Math.cos(orbitAng);
+  const oy = orbitCy - orbitRy * Math.sin(orbitAng);
+  const orbit = document.getElementById("fc-orbit");
+  if (orbit) { orbit.setAttribute("cx", ox.toFixed(2)); orbit.setAttribute("cy", oy.toFixed(2)); }
+
+  // --- Shared readouts (variant-aware) ---
+  const circ2 = getCircuit();
+  const wfAng = circ2.entranceAngle + circ2.direction * 2 * Math.PI * phase;
+  const wfMod = ((wfAng % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+  document.getElementById("phase-ms").textContent =
+    (phase * CL).toFixed(0) + " / " + CL + " ms";
+  document.getElementById("region-label").textContent = cartoAngleToRegion(wfMod);
+  document.getElementById("cl-display").textContent = CL + " ms";
+  const aRate = Math.round(60000 / CL);
+  document.getElementById("rate-display").textContent = aRate + " bpm";
+  document.getElementById("av-display").textContent = state.avRatio + ":1";
+  document.getElementById("vrate-display").textContent = Math.round(aRate / state.avRatio) + " bpm";
+}
+
+/* ============================================================
+   FOUR-CHAMBER WAVEFRONT CANVASES (atrial + ventricular)
+   ============================================================
+   The 4-chamber view's chamber INTERIORS are painted on two
+   canvases sitting behind the SVG. The SVG carries only the
+   silhouette strokes, Purkinje lines, labels, and the QRS flash
+   ring. With the chamber fills painted pixel-by-pixel from the
+   wavefront timing model, there is no "black cavity" in the
+   middle of the LV/RV — the depolarization wave fills the whole
+   chamber smoothly, just like in the NSR view.
+
+   Atrial canvas: the LA reentrant wavefront orbits its variant-
+   specific circuit (perimitral or roof). Each pixel's "current"
+   activation time is min over the orbit's recent passes.
+   Ventricular canvas: standard Durrer min-of-seeds, gated to
+   each AV-conducted beat.
+   ============================================================ */
+const FC_VENT_W     = 520;
+const FC_VENT_H     = 480;
+const FC_VENT_SS    = 2;
+const FC_VENT_HI_W  = FC_VENT_W * FC_VENT_SS;
+const FC_VENT_HI_H  = FC_VENT_H * FC_VENT_SS;
+
+// ---- Ventricular canvas state ----
+let fcVentCanvas        = null;
+let fcVentCtx           = null;
+let fcVentOffscreen     = null;
+let fcVentOffscreenCtx  = null;
+let fcVentImgData       = null;
+let fcVentChamber       = null;   // 0=bg, 1=LV, 2=RV, 3=IVS
+let fcVentActTime       = null;   // ms from QRS onset
+let fcVentChamberIdx    = null;
+let fcVentBaseR         = null;
+let fcVentBaseG         = null;
+let fcVentBaseB         = null;
+
+const FC_VENT_SEEDS = [
+  // LV endocardial breakthroughs (LBB septal branches) — earliest
+  { x: 295, y: 345, t0:  0 },
+  { x: 310, y: 405, t0:  5 },
+  { x: 380, y: 440, t0: 10 },
+  // RV endocardial breakthroughs (RBB + moderator band) — later
+  { x: 225, y: 345, t0: 18 },
+  { x: 155, y: 415, t0: 26 },
+  // Late free-wall / outflow markers
+  { x: 455, y: 365, t0: 32 },
+  { x:  75, y: 360, t0: 44 },
+  { x: 410, y: 280, t0: 62 },
+  { x: 150, y: 280, t0: 75 },
+];
+const FC_VENT_MYO_SPEED = 0.55;
+const FC_VENT_MAX_T     = 95;
+// Resting myocardium baseline (warm dark red, matches silhouette stroke).
+const FC_REST_RGB = [62, 22, 28];
+
+function fcVentBuildChamberMask() {
+  const mc = document.createElement("canvas");
+  mc.width  = FC_VENT_HI_W;
+  mc.height = FC_VENT_HI_H;
+  const mctx = mc.getContext("2d");
+  mctx.scale(FC_VENT_SS, FC_VENT_SS);
+
+  // LV — same path as fc-lv silhouette, painted pure red.
+  mctx.fillStyle = "rgb(255,0,0)";
+  mctx.fill(new Path2D(
+    "M 275 262 L 345 262 C 405 268, 458 304, 472 370 " +
+    "C 478 425, 420 456, 370 458 L 275 458 Z"
+  ));
+  // RV — pure green.
+  mctx.fillStyle = "rgb(0,255,0)";
+  mctx.fill(new Path2D(
+    "M 245 262 L 180 262 C 120 268, 70 300, 55 370 " +
+    "C 50 418, 90 442, 148 446 L 245 446 Z"
+  ));
+  // IVS — narrow central band, painted last (blue) so it overrides.
+  mctx.fillStyle = "rgb(0,0,255)";
+  mctx.fillRect(245, 262, 30, 178);
+
+  mctx.setTransform(1, 0, 0, 1, 0, 0);
+  const img = mctx.getImageData(0, 0, FC_VENT_HI_W, FC_VENT_HI_H);
+  const d   = img.data;
+  const N   = FC_VENT_HI_W * FC_VENT_HI_H;
+  const chamber = new Uint8Array(N);
+  for (let i = 0; i < N; i++) {
+    const off = i * 4;
+    const r = d[off], g = d[off + 1], b = d[off + 2];
+    if      (b > 100) chamber[i] = 3;   // IVS
+    else if (r > 100) chamber[i] = 1;   // LV
+    else if (g > 100) chamber[i] = 2;   // RV
+  }
+  return chamber;
+}
+
+function resizeFcVentCanvas() {
+  if (!fcVentCanvas) return;
+  const rect  = fcVentCanvas.getBoundingClientRect();
+  const dpr   = window.devicePixelRatio || 1;
+  const dispW = Math.max(1, rect.width  || FC_VENT_W);
+  const dispH = Math.max(1, rect.height || FC_VENT_H);
+  fcVentCanvas.width  = Math.round(dispW * dpr);
+  fcVentCanvas.height = Math.round(dispH * dpr);
+  const sx = fcVentCanvas.width  / FC_VENT_W;
+  const sy = fcVentCanvas.height / FC_VENT_H;
+  fcVentCtx.setTransform(sx, 0, 0, sy, 0, 0);
+  fcVentCtx.imageSmoothingEnabled = true;
+  fcVentCtx.imageSmoothingQuality = "high";
+}
+
+function buildFcVentCanvas() {
+  fcVentCanvas = document.getElementById("fc-vent-canvas");
+  if (!fcVentCanvas) return;
+  fcVentCtx = fcVentCanvas.getContext("2d");
+  fcVentOffscreen        = document.createElement("canvas");
+  fcVentOffscreen.width  = FC_VENT_HI_W;
+  fcVentOffscreen.height = FC_VENT_HI_H;
+  fcVentOffscreenCtx     = fcVentOffscreen.getContext("2d");
+  fcVentImgData          = fcVentOffscreenCtx.createImageData(FC_VENT_HI_W, FC_VENT_HI_H);
+
+  fcVentChamber = fcVentBuildChamberMask();
+  const N = FC_VENT_HI_W * FC_VENT_HI_H;
+  fcVentActTime = new Float32Array(N);
+  const SS = FC_VENT_SS;
+  for (let py = 0; py < FC_VENT_HI_H; py++) {
+    const y = py / SS;
+    for (let px = 0; px < FC_VENT_HI_W; px++) {
+      const x = px / SS;
+      const idx = py * FC_VENT_HI_W + px;
+      if (fcVentChamber[idx] === 0) continue;
+      let best = 9999;
+      for (let k = 0; k < FC_VENT_SEEDS.length; k++) {
+        const s = FC_VENT_SEEDS[k];
+        const dd = Math.hypot(x - s.x, y - s.y) * FC_VENT_MYO_SPEED + s.t0;
+        if (dd < best) best = dd;
+      }
+      if (best > FC_VENT_MAX_T) best = FC_VENT_MAX_T;
+      fcVentActTime[idx] = best;
+    }
+  }
+
+  const data = fcVentImgData.data;
+  let nPx = 0;
+  for (let i = 0; i < N; i++) if (fcVentChamber[i] !== 0) nPx++;
+  fcVentChamberIdx = new Int32Array(nPx);
+  fcVentBaseR = new Uint8Array(N);
+  fcVentBaseG = new Uint8Array(N);
+  fcVentBaseB = new Uint8Array(N);
+  let w = 0;
+  for (let i = 0; i < N; i++) {
+    const off = i * 4;
+    const ch = fcVentChamber[i];
+    if (ch !== 0) {
+      data[off + 3] = 255;
+      fcVentChamberIdx[w++] = i;
+      const tint = (ch === 3) ? 0.80 : 1.0;   // IVS slightly dimmer
+      fcVentBaseR[i] = FC_REST_RGB[0] * tint;
+      fcVentBaseG[i] = FC_REST_RGB[1] * tint;
+      fcVentBaseB[i] = FC_REST_RGB[2] * tint;
+    } else {
+      data[off]     = 0;
+      data[off + 1] = 0;
+      data[off + 2] = 0;
+      data[off + 3] = 0;
+    }
+  }
+
+  resizeFcVentCanvas();
+}
+
+/* drawFcVentCanvas(ventClock) — DIRECT PORT of NSR's drawFcVentCanvas.
+   ventClock is time-since-QRS-onset (ms). Since flutter is a supra-
+   ventricular tachycardia, the conducted ventricular response should
+   look IDENTICAL to NSR: same Durrer wavefront, same plateau tint,
+   same Bazett-scaled T-wave window.
+
+   Convention mapping (flutter ↔ NSR):
+     • NSR passes tc (absolute cycle time, QRS_ONSET=170, R_PEAK=210).
+     • Flutter passes ventClock = tc - QRS_ONSET (so QRS_ONSET maps
+       to ventClock=0 and R peak to ventClock=40).
+     • Equivalent: ventClock = qt + 40, where qt is R-peak-local.
+
+   Rate-dependence: NSR uses `state.cycleLengthMs` (its RR interval) to
+   Bazett-scale the QT window. In flutter the ventricular RR is
+   `state.avRatio * state.cycleLengthMs` (atrial CL × AV ratio), so we
+   use that here. Baselines match NSR exactly: QT=330, TW=190 at RR=1000. */
+function drawFcVentCanvas(ventClock) {
+  if (!fcVentCtx || !fcVentOffscreenCtx) return;
+  const data    = fcVentImgData.data;
+  const idxList = fcVentChamberIdx;
+  const actAll  = fcVentActTime;
+  const bR = fcVentBaseR, bG = fcVentBaseG, bB = fcVentBaseB;
+  const K = idxList.length;
+
+  // Bazett-scaled T window off the VENTRICULAR RR (= atrial CL × AV ratio).
+  const vRR = state.avRatio * state.cycleLengthMs;
+  const ratio = Math.sqrt(vRR / 1000);
+  const baseQT = 330;    // NSR: T_OFFSET - QRS_ONSET
+  const baseTW = 190;    // NSR: T_OFFSET - T_ONSET
+  const tRepolEnd   = baseQT * ratio;                  // QT end (from QRS onset)
+  const tPlateauEnd = tRepolEnd - baseTW * ratio;      // T onset (from QRS onset)
+  const tWave       = Math.max(1, tRepolEnd - tPlateauEnd);
+
+  // Per-pixel phase (verbatim from NSR):
+  //   sinceAct < 0            → pre-activation: resting myocardium
+  //   0 ≤ sinceAct < 45       → depolarization leading edge (orange burst
+  //                              with a 5-ms isochrone contour)
+  //   sinceAct ≥ 45 & ventClock < tPlateauEnd → ST/plateau (warm glow)
+  //   tPlateauEnd ≤ ventClock < tRepolEnd     → T wave (cool purple)
+  //   ventClock ≥ tRepolEnd   → diastole (back to rest)
+  for (let k = 0; k < K; k++) {
+    const i = idxList[k];
+    const sinceAct = ventClock - actAll[i];
+    let r = bR[i], g = bG[i], b = bB[i];
+
+    if (sinceAct < 0) {
+      // Pre-activation — resting myocardium, no change.
+    } else if (sinceAct < 45) {
+      // Depolarization leading edge — bright orange burst fading
+      // with distance behind the front. Plus a sharp isochrone
+      // contour at the instantaneous wavefront itself.
+      const leadMs = 45;
+      const p  = 1 - sinceAct / leadMs;
+      const lb = 200 * p;
+      r += lb;            if (r > 255) r = 255;
+      g += lb * 0.60;     if (g > 255) g = 255;
+      b += lb * 0.28;     if (b > 255) b = 255;
+      // Isochrone contour band (~5 ms thick) at the leading edge —
+      // makes the sweep direction visibly obvious.
+      if (sinceAct < 5) {
+        const ww = 1 - sinceAct / 5;
+        const cb = 110 * ww;
+        r += cb;           if (r > 255) r = 255;
+        g += cb;           if (g > 255) g = 255;
+        b += cb * 0.7;     if (b > 255) b = 255;
+      }
+    } else if (ventClock < tPlateauEnd) {
+      // ST / plateau — subtle warm glow: tissue has depolarized and
+      // is still in the plateau phase of the action potential.
+      r += 38;   if (r > 255) r = 255;
+      g += 16;   if (g > 255) g = 255;
+      b +=  6;   if (b > 255) b = 255;
+    } else if (ventClock < tRepolEnd) {
+      // T wave — repolarization sweeps back through the myocardium.
+      // Cool purple tint peaks mid-T and fades to rest.
+      const p = (ventClock - tPlateauEnd) / tWave;
+      const fade = Math.sin(Math.PI * p);
+      r += 20 * fade;   if (r > 255) r = 255;
+      g +=  8 * fade;   if (g > 255) g = 255;
+      b += 52 * fade;   if (b > 255) b = 255;
+    }
+    // else: back at rest (diastole).
+
+    const off = i * 4;
+    data[off]     = r;
+    data[off + 1] = g;
+    data[off + 2] = b;
+  }
+
+  fcVentOffscreenCtx.putImageData(fcVentImgData, 0, 0);
+  fcVentCtx.clearRect(0, 0, FC_VENT_W, FC_VENT_H);
+  fcVentCtx.drawImage(fcVentOffscreen, 0, 0, FC_VENT_W, FC_VENT_H);
+}
+
+// ============================================================
+//   ATRIAL WAVEFRONT CANVAS
+// ============================================================
+const FC_ATR_W    = 520;
+const FC_ATR_H    = 480;
+const FC_ATR_SS   = 2;
+const FC_ATR_HI_W = FC_ATR_W * FC_ATR_SS;
+const FC_ATR_HI_H = FC_ATR_H * FC_ATR_SS;
+
+let fcAtrCanvas        = null;
+let fcAtrCtx           = null;
+let fcAtrOffscreen     = null;
+let fcAtrOffscreenCtx  = null;
+let fcAtrImgData       = null;
+let fcAtrChamber       = null;   // 0=bg, 1=RA, 2=LA, 3=IAS
+let fcAtrChamberIdx    = null;
+// Per-pixel angle around the LA circuit center (used to decide which
+// pixel is "currently being depolarized" by the rotating wavefront).
+// For RA, this stores ms-delay from Bachmann entry → that pixel.
+let fcAtrPhase         = null;
+let fcAtrBaseR         = null;
+let fcAtrBaseG         = null;
+let fcAtrBaseB         = null;
+
+const FC_ATR_REST_RGB = [110, 36, 46];
+
+function fcAtrBuildChamberMask() {
+  const mc = document.createElement("canvas");
+  mc.width  = FC_ATR_HI_W;
+  mc.height = FC_ATR_HI_H;
+  const mctx = mc.getContext("2d");
+  mctx.scale(FC_ATR_SS, FC_ATR_SS);
+
+  // RA — pure red (matches fc-ra path)
+  mctx.fillStyle = "rgb(255,0,0)";
+  mctx.fill(new Path2D(
+    "M 248 62 C 200 48, 132 55, 92 100 C 62 140, 58 198, 82 238 " +
+    "C 105 258, 142 254, 180 254 L 248 254 Z"
+  ));
+  // LA — pure green (matches fc-la path)
+  mctx.fillStyle = "rgb(0,255,0)";
+  mctx.fill(new Path2D(
+    "M 272 62 C 320 48, 388 55, 428 100 C 458 140, 462 198, 438 238 " +
+    "C 415 258, 378 254, 340 254 L 272 254 Z"
+  ));
+
+  mctx.setTransform(1, 0, 0, 1, 0, 0);
+  const img = mctx.getImageData(0, 0, FC_ATR_HI_W, FC_ATR_HI_H);
+  const d   = img.data;
+  const N   = FC_ATR_HI_W * FC_ATR_HI_H;
+  const chamber = new Uint8Array(N);
+  for (let i = 0; i < N; i++) {
+    const off = i * 4;
+    const r = d[off], g = d[off + 1];
+    if      (r > 100) chamber[i] = 1;   // RA
+    else if (g > 100) chamber[i] = 2;   // LA
+  }
+  return chamber;
+}
+
+function resizeFcAtrialCanvas() {
+  if (!fcAtrCanvas) return;
+  const rect  = fcAtrCanvas.getBoundingClientRect();
+  const dpr   = window.devicePixelRatio || 1;
+  const dispW = Math.max(1, rect.width  || FC_ATR_W);
+  const dispH = Math.max(1, rect.height || FC_ATR_H);
+  fcAtrCanvas.width  = Math.round(dispW * dpr);
+  fcAtrCanvas.height = Math.round(dispH * dpr);
+  const sx = fcAtrCanvas.width  / FC_ATR_W;
+  const sy = fcAtrCanvas.height / FC_ATR_H;
+  fcAtrCtx.setTransform(sx, 0, 0, sy, 0, 0);
+  fcAtrCtx.imageSmoothingEnabled = true;
+  fcAtrCtx.imageSmoothingQuality = "high";
+}
+
+function buildFcAtrialCanvas() {
+  fcAtrCanvas = document.getElementById("fc-atrial-canvas");
+  if (!fcAtrCanvas) return;
+  fcAtrCtx = fcAtrCanvas.getContext("2d");
+  fcAtrOffscreen        = document.createElement("canvas");
+  fcAtrOffscreen.width  = FC_ATR_HI_W;
+  fcAtrOffscreen.height = FC_ATR_HI_H;
+  fcAtrOffscreenCtx     = fcAtrOffscreen.getContext("2d");
+  fcAtrImgData          = fcAtrOffscreenCtx.createImageData(FC_ATR_HI_W, FC_ATR_HI_H);
+
+  fcAtrChamber = fcAtrBuildChamberMask();
+  const N = FC_ATR_HI_W * FC_ATR_HI_H;
+
+  // For LA (chamber 2) we precompute angle-around-the-LA-circuit
+  // center for each pixel (in the [0,1) "phase" space). The LA
+  // circuit is variant-aware, but the orbit center is approximately
+  // the LA centroid for both perimitral and roof variants — pick
+  // (355, 175). For RA (chamber 1), we precompute a 0..1 LAT measured
+  // along Bachmann-bundle distance from the LA→RA crossover point.
+  fcAtrPhase = new Float32Array(N);
+  const SS = FC_ATR_SS;
+  const laCx = 355, laCy = 175;        // LA circuit center
+  const bachX = 275, bachY = 100;      // RA receives wave at IAS-top
+  const RA_SPEED = 0.45;               // ms per pixel
+  const cycleMaxRA = 120;              // max RA traversal time (ms)
+  for (let py = 0; py < FC_ATR_HI_H; py++) {
+    const y = py / SS;
+    for (let px = 0; px < FC_ATR_HI_W; px++) {
+      const x = px / SS;
+      const idx = py * FC_ATR_HI_W + px;
+      const ch = fcAtrChamber[idx];
+      if (ch === 2) {
+        // LA pixel: compute angle around (laCx, laCy), normalized 0..1.
+        const ang = Math.atan2(y - laCy, x - laCx);   // -π..π
+        let p = ang / (2 * Math.PI);
+        if (p < 0) p += 1;
+        fcAtrPhase[idx] = p;
+      } else if (ch === 1) {
+        // RA pixel: stamp ms-delay from Bachmann entry → 0..1 of cycleMaxRA.
+        const d = Math.hypot(x - bachX, y - bachY);
+        const ms = Math.min(cycleMaxRA, d * RA_SPEED);
+        fcAtrPhase[idx] = ms / cycleMaxRA;   // 0..1
+      }
+    }
+  }
+
+  const data = fcAtrImgData.data;
+  let nPx = 0;
+  for (let i = 0; i < N; i++) if (fcAtrChamber[i] !== 0) nPx++;
+  fcAtrChamberIdx = new Int32Array(nPx);
+  fcAtrBaseR = new Uint8Array(N);
+  fcAtrBaseG = new Uint8Array(N);
+  fcAtrBaseB = new Uint8Array(N);
+  let w = 0;
+  for (let i = 0; i < N; i++) {
+    const off = i * 4;
+    const ch = fcAtrChamber[i];
+    if (ch !== 0) {
+      data[off + 3] = 255;
+      fcAtrChamberIdx[w++] = i;
+      // LA slightly dimmer baseline (deeper "left" tone).
+      const tint = (ch === 2) ? 0.95 : 1.0;
+      fcAtrBaseR[i] = FC_ATR_REST_RGB[0] * tint;
+      fcAtrBaseG[i] = FC_ATR_REST_RGB[1] * tint;
+      fcAtrBaseB[i] = FC_ATR_REST_RGB[2] * tint;
+    } else {
+      data[off]     = 0;
+      data[off + 1] = 0;
+      data[off + 2] = 0;
+      data[off + 3] = 0;
+    }
+  }
+  resizeFcAtrialCanvas();
+}
+
+/* drawFcAtrialCanvas(phase)  — phase is the global flutter cycle
+   phase (0..1). The LA pixel "sees" the wavefront pass when its
+   own pre-baked angular phase ~ matches the current circuit phase.
+   The RA pixel "sees" the wave delayed by its Bachmann distance. */
+function drawFcAtrialCanvas(phase) {
+  if (!fcAtrCtx || !fcAtrOffscreenCtx) return;
+  const data    = fcAtrImgData.data;
+  const idxList = fcAtrChamberIdx;
+  const phaseAll = fcAtrPhase;
+  const chAll = fcAtrChamber;
+  const bR = fcAtrBaseR, bG = fcAtrBaseG, bB = fcAtrBaseB;
+  const K = idxList.length;
+
+  // Variant-aware direction: perimitral spins one way, roof the other.
+  // dirSign matches the orbit marker's direction convention:
+  //   perimitral → orbitDir = -1  (CW on screen, via y-flipped oy formula)
+  //   roof       → orbitDir = +1  (CCW on screen)
+  const dirSign = (state.variant === "roof") ? +1 : -1;
+  // IMPORTANT screen-convention fix: `fcAtrPhase[idx]` is derived from
+  // `atan2(y-laCy, x-laCx) / (2π)`, which INCREASES CLOCKWISE on screen
+  // (because screen y is flipped relative to math y). The orbit marker
+  // in updateFourChamber uses `oy = cy - ry*sin(ang)` (note the minus)
+  // which moves the marker CCW on screen as ang increases — i.e. the
+  // OPPOSITE screen rotation convention from fcAtrPhase. So to make
+  // the leading edge sweep in the SAME on-screen direction as the
+  // orbit marker (CW for perimitral, CCW for roof), we must advance
+  // through fcAtrPhase with the NEGATIVE of dirSign. Without this
+  // flip, the wavefront fans opposite to the foci — e.g. foci CCW on
+  // roof but depolarisation sweeps CW. (Reported 2026-04-19.)
+  const screenSign = -dirSign;
+  // Center the activation band so a fresh wavefront passes through
+  // each angle as the cycle advances. Width controls how "thick" the
+  // bright band looks.
+  const BAND = 0.18;        // ~18% of the cycle is bright
+  const RA_BAND = 0.30;     // RA wave is broader (less sharply organized)
+
+  for (let k = 0; k < K; k++) {
+    const i  = idxList[k];
+    const ch = chAll[i];
+    const p  = phaseAll[i];
+    let r = bR[i], g = bG[i], b = bB[i];
+
+    let d;   // signed phase distance to the leading edge
+    if (ch === 2) {
+      // LA: leading edge sweeps with the circuit in screen coordinates.
+      const cur = ((screenSign * phase) % 1 + 1) % 1;
+      d = ((p - cur) % 1 + 1) % 1;     // 0..1, fraction of cycle since pixel fired
+    } else {
+      // RA: ignites a window after LA ignites at Bachmann entry.
+      // The LA→RA crossover happens around phase ~0.95 in the model.
+      const cur = ((phase - 0.95) % 1 + 1) % 1;
+      d = ((cur - p) % 1 + 1) % 1;
+    }
+
+    const band = (ch === 1) ? RA_BAND : BAND;
+    if (d < band) {
+      // Fresh activation — bright burst, fading with distance behind front.
+      const u = 1 - d / band;
+      const lb = 165 * u;
+      r += lb;            if (r > 255) r = 255;
+      g += lb * 0.50;     if (g > 255) g = 255;
+      b += lb * 0.30;     if (b > 255) b = 255;
+      // Sharp leading-edge isochrone.
+      if (d < band * 0.12) {
+        const ww = 1 - d / (band * 0.12);
+        r += 80 * ww;     if (r > 255) r = 255;
+        g += 80 * ww;     if (g > 255) g = 255;
+        b += 60 * ww;     if (b > 255) b = 255;
+      }
+    } else {
+      // Repolarized region — gentle baseline, no extra ink.
+    }
+
+    const off = i * 4;
+    data[off]     = r;
+    data[off + 1] = g;
+    data[off + 2] = b;
+  }
+
+  fcAtrOffscreenCtx.putImageData(fcAtrImgData, 0, 0);
+  fcAtrCtx.clearRect(0, 0, FC_ATR_W, FC_ATR_H);
+  fcAtrCtx.drawImage(fcAtrOffscreen, 0, 0, FC_ATR_W, FC_ATR_H);
+}
+
+/* ============================================================
+   12-LEAD ECG CANVAS
+   ============================================================ */
+const canvas = document.getElementById("ecg-canvas");
+const ctx = canvas.getContext("2d");
+const LEAD_COLS = 4, LEAD_ROWS = 3;
+let layout = null;
+
+function resizeCanvas() {
+  const rect = canvas.getBoundingClientRect();
+  const dpr = window.devicePixelRatio || 1;
+  const cssW = rect.width, cssH = 460;
+  canvas.style.height = cssH + "px";
+  canvas.width = cssW * dpr;
+  canvas.height = cssH * dpr;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  layout = computeLayout(cssW, cssH);
+}
+function computeLayout(W, H) {
+  const padX = 10, padY = 10;
+  const leadW = (W - padX * 2) / LEAD_COLS;
+  const leadH = (H - padY * 2) / LEAD_ROWS;
+  // pxPerMv is chosen so that ±2.2 mV of swing fits exactly in one lead cell
+  // (~1.1 mV above and below the baseline). This is the same value used
+  // by vToY() and gridMetrics() so pixels-per-mV is shared across drawing
+  // functions and the gridlines line up with the real mV scale.
+  const pxPerMv = leadH / 2.2;
+  return { W, H, padX, padY, leadW, leadH, pxPerMv };
+}
+
+// voltage → pixel y in a lead cell. baseline just below center so positive R waves fit.
+function vToY(v, y0, h) {
+  const baseline = y0 + h * 0.62;
+  return baseline - v * layout.pxPerMv;
+}
+function tToX(t, x0, w) { return x0 + (t / state.windowMs) * w; }
+
+// Calibrated grid: real ECG paper = 25 mm/s × 10 mm/mV.
+//   small box = 40 ms × 0.1 mV   (1 mm)
+//   big box   = 200 ms × 0.5 mV  (5 mm)
+// pxPerMs is a function of leadW and windowMs (fixed 3000 ms), so as the
+// heart rate changes the gridlines stay anchored to time, not to cycles.
+function gridMetrics() {
+  const pxPerMs = layout.leadW / state.windowMs;
+  return {
+    smallX: 40  * pxPerMs,
+    bigX:   200 * pxPerMs,
+    smallY: 0.1 * layout.pxPerMv,
+    bigY:   0.5 * layout.pxPerMv,
+  };
+}
+
+function drawGrid(x0, y0, w, h) {
+  const { smallX, bigX, smallY, bigY } = gridMetrics();
+  ctx.save();
+  ctx.strokeStyle = "rgba(255, 90, 90, 0.11)";
+  ctx.lineWidth = 0.5;
+  ctx.beginPath();
+  for (let x = x0; x <= x0 + w + 0.5; x += smallX) { ctx.moveTo(x, y0); ctx.lineTo(x, y0 + h); }
+  for (let y = y0; y <= y0 + h + 0.5; y += smallY) { ctx.moveTo(x0, y); ctx.lineTo(x0 + w, y); }
+  ctx.stroke();
+  ctx.strokeStyle = "rgba(255, 90, 90, 0.30)";
+  ctx.lineWidth = 0.9;
+  ctx.beginPath();
+  for (let x = x0; x <= x0 + w + 0.5; x += bigX) { ctx.moveTo(x, y0); ctx.lineTo(x, y0 + h); }
+  for (let y = y0; y <= y0 + h + 0.5; y += bigY) { ctx.moveTo(x0, y); ctx.lineTo(x0 + w, y); }
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawLeadTrace(lead, x0, y0, w, h) {
+  drawGrid(x0, y0, w, h);
+  ctx.fillStyle = "#ffd24d";
+  ctx.font = "bold 12px 'SF Mono', Consolas, monospace";
+  ctx.textAlign = "left";
+  ctx.fillText(lead, x0 + 5, y0 + 14);
+
+  ctx.strokeStyle = "#2bff62";
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  const samples = Math.max(180, Math.floor(w * 1.5));
+  for (let i = 0; i <= samples; i++) {
+    const t = (i / samples) * state.windowMs;
+    const v = leadSignal(lead, t);
+    const px = x0 + (i / samples) * w;
+    const py = vToY(v, y0, h);
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.stroke();
+
+  ctx.strokeStyle = "rgba(255, 210, 77, 0.22)";
+  ctx.lineWidth = 1;
+  ctx.strokeRect(x0 + 0.5, y0 + 0.5, w - 1, h - 1);
+}
+
+function drawPlayhead() {
+  const { padX, padY, leadW, leadH, H } = layout;
+  const t = ((state.timeMs % state.windowMs) + state.windowMs) % state.windowMs;
+  const fracX = (t / state.windowMs) * leadW;
+
+  // 1) Erase band: a thin rectangle just AHEAD of the cursor (in each column)
+  //    that blanks the old trace. Because the signal is periodic and the new
+  //    pass is redrawn behind the cursor every frame, this produces the classic
+  //    bedside-monitor look: existing trace persists, cursor sweeps across,
+  //    and a fresh beat materialises just after it passes.
+  const eraseW = Math.max(12, leadW * 0.045);
+  ctx.save();
+  ctx.fillStyle = "#1a0606";  // same as var(--ecg-bg)
+  for (let col = 0; col < LEAD_COLS; col++) {
+    const xCursor = padX + col * leadW + fracX;
+    for (let row = 0; row < LEAD_ROWS; row++) {
+      const yTop = padY + row * leadH + 1;
+      ctx.fillRect(xCursor + 1, yTop, eraseW, leadH - 2);
+    }
+  }
+  ctx.restore();
+
+  // 2) Bright yellow cursor line
+  ctx.save();
+  ctx.strokeStyle = "rgba(255, 234, 77, 0.92)";
+  ctx.lineWidth = 1.5;
+  ctx.shadowColor = "rgba(255, 234, 77, 0.6)";
+  ctx.shadowBlur = 4;
+  ctx.beginPath();
+  for (let col = 0; col < LEAD_COLS; col++) {
+    const x = padX + col * leadW + fracX;
+    ctx.moveTo(x, padY);
+    ctx.lineTo(x, H - padY);
+  }
+  ctx.stroke();
+  ctx.restore();
+
+  // 3) Leading-edge glow dot per lead at the current signal value
+  ctx.save();
+  ctx.fillStyle = "#4dff8a";
+  ctx.shadowColor = "rgba(77, 255, 138, 0.9)";
+  ctx.shadowBlur = 6;
+  LEADS.forEach(lead => {
+    const [col, row] = LEAD_LAYOUT[lead];
+    const x0 = padX + col * leadW;
+    const y0 = padY + row * leadH;
+    const v = leadSignal(lead, t);
+    const cx = x0 + fracX;
+    const cy = vToY(v, y0, leadH);
+    ctx.beginPath();
+    ctx.arc(cx, cy, 2.6, 0, Math.PI * 2);
+    ctx.fill();
+  });
+  ctx.restore();
+}
+function drawHighlightedPhase() {
+  if (state.highlightPhase === null) return;
+  const { padX, padY, leadW, leadH } = layout;
+  const phase = state.highlightPhase;
+  const CL = state.cycleLengthMs;
+  const numCycles = Math.ceil(state.windowMs / CL);
+  ctx.save();
+  ctx.strokeStyle = "rgba(255, 234, 77, 0.45)";
+  ctx.setLineDash([5, 5]);
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  for (let k = 0; k < numCycles; k++) {
+    const t = (k + phase) * CL;
+    if (t < 0 || t > state.windowMs) continue;
+    for (let col = 0; col < LEAD_COLS; col++) {
+      const x = padX + col * leadW + (t / state.windowMs) * leadW;
+      ctx.moveTo(x, padY);
+      ctx.lineTo(x, padY + LEAD_ROWS * leadH);
+    }
+  }
+  ctx.stroke();
+  ctx.restore();
+}
+function drawECG() {
+  if (!layout) return;
+  ctx.fillStyle = "#1a0606";
+  ctx.fillRect(0, 0, layout.W, layout.H);
+  const { padX, padY, leadW, leadH } = layout;
+  for (const [lead, pos] of Object.entries(LEAD_LAYOUT)) {
+    const col = pos[0], row = pos[1];
+    drawLeadTrace(lead, padX + col * leadW, padY + row * leadH, leadW, leadH);
+  }
+  drawHighlightedPhase();
+  drawPlayhead();
+}
+
+/* ============================================================
+   SCRUB / CONTROLS
+   ============================================================ */
+let scrubbing = false;
+function handleScrub(clientX) {
+  const rect = canvas.getBoundingClientRect();
+  const xCss = clientX - rect.left;
+  const { padX, leadW } = layout;
+  let col = Math.floor((xCss - padX) / leadW);
+  if (col < 0) col = 0; if (col >= LEAD_COLS) col = LEAD_COLS - 1;
+  const localX = xCss - (padX + col * leadW);
+  const frac = Math.max(0, Math.min(1, localX / leadW));
+  state.timeMs = frac * state.windowMs;
+  state.playing = false;
+  document.getElementById("btn-play").textContent = "▶ Play";
+}
+canvas.addEventListener("mousedown", e => { scrubbing = true; handleScrub(e.clientX); });
+canvas.addEventListener("mousemove", e => { if (scrubbing) handleScrub(e.clientX); });
+window.addEventListener("mouseup", () => { scrubbing = false; });
+canvas.addEventListener("touchstart", e => { scrubbing = true; handleScrub(e.touches[0].clientX); e.preventDefault(); }, {passive:false});
+canvas.addEventListener("touchmove",  e => { if (scrubbing) handleScrub(e.touches[0].clientX); e.preventDefault(); }, {passive:false});
+window.addEventListener("touchend", () => { scrubbing = false; });
+
+document.getElementById("btn-play").addEventListener("click", () => {
+  state.playing = !state.playing;
+  document.getElementById("btn-play").textContent = state.playing ? "▌▌ Pause" : "▶ Play";
+});
+document.getElementById("btn-reset").addEventListener("click", () => {
+  state.timeMs = 0;
+  state.highlightAngle = null;
+  state.highlightPhase = null;
+});
+document.getElementById("speed").addEventListener("input", e => {
+  state.speed = parseFloat(e.target.value);
+  document.getElementById("speed-val").textContent = state.speed.toFixed(1) + "×";
+});
+document.getElementById("cycle").addEventListener("input", e => {
+  state.cycleLengthMs = parseFloat(e.target.value);
+  // windowMs is a FIXED 3000 ms window (real 25 mm/s paper speed). Don't
+  // rescale it with flutter cycle length — that would change the horizontal
+  // calibration of the ECG and make it lie about how fast paper is moving.
+  state.timeMs = ((state.timeMs % state.windowMs) + state.windowMs) % state.windowMs;
+  document.getElementById("cycle-val").textContent = state.cycleLengthMs + " ms";
+  // Atrial LAT base color = (actTime mod CL) / CL — depends on CL, so
+  // rebake the pre-computed color tables whenever CL changes.
+  bakeCartoColors();
+});
+document.getElementById("av-select").addEventListener("change", e => {
+  state.avRatio = parseInt(e.target.value, 10);
+});
+document.getElementById("variant-select").addEventListener("change", e => {
+  state.variant = e.target.value;
+  // Variant changes which LA structures are "holes" in the CARTO classifier
+  // (MV for perimitral, PVs for roof) — rebuild the precomputed activation map.
+  buildCartoMap();
+  // Update the mechanism note in the Reference notes panel
+  const note = document.getElementById("atypical-mech-note");
+  if (note) {
+    note.innerHTML = state.variant === "perimitral"
+      ? "A macro-reentrant circuit rotates around the <b>mitral annulus</b> (perimitral flutter). Common after prior LA ablation (e.g. AF ablation). CTI ablation will <b>not</b> terminate it — the ablation target is the mitral isthmus."
+      : "A macro-reentrant circuit loops around the <b>pulmonary vein ostia</b> across the LA roof. Often transits between superior PVs. CTI ablation is <b>ineffective</b>; the ablation target is a roof line between the superior PVs.";
+  }
+});
+
+// Tab switching — LEFT (4-chamber / CARTO)
+document.querySelectorAll(".tab-btn[data-view]").forEach(btn => {
+  btn.addEventListener("click", () => {
+    const view = btn.dataset.view;
+    state.currentView = view;
+    document.querySelectorAll(".tab-btn[data-view]").forEach(b => b.classList.toggle("active", b === btn));
+    document.getElementById("four-chamber-wrap").classList.toggle("view-hidden", view !== "four-chamber");
+    document.getElementById("carto-wrap").classList.toggle("view-hidden", view !== "carto");
+    const infoFc = document.getElementById("info-four-chamber");
+    const infoCa = document.getElementById("info-carto");
+    if (infoFc) infoFc.classList.toggle("view-hidden", view !== "four-chamber");
+    if (infoCa) infoCa.classList.toggle("view-hidden", view !== "carto");
+  });
+});
+
+// Tab switching — RIGHT (Zoomed ECG / notes)
+document.querySelectorAll(".tab-btn[data-side]").forEach(btn => {
+  btn.addEventListener("click", () => {
+    const side = btn.dataset.side;
+    document.querySelectorAll(".tab-btn[data-side]").forEach(b => b.classList.toggle("active", b === btn));
+    document.getElementById("side-zoomed").classList.toggle("view-hidden", side !== "zoomed");
+    document.getElementById("side-notes").classList.toggle("view-hidden", side !== "notes");
+    if (side === "zoomed") resizeZoomCanvas();
+  });
+});
+
+/* ============================================================
+   ZOOMED ECG — single lead, ~3 ventricular beats, scrubable
+   ============================================================ */
+const zoomCanvas = document.getElementById("zoomed-ecg-canvas");
+const zoomCtx = zoomCanvas ? zoomCanvas.getContext("2d") : null;
+let zoomLead = "II";
+let zoomLayout = null;
+
+function resizeZoomCanvas() {
+  if (!zoomCanvas) return;
+  const rect = zoomCanvas.getBoundingClientRect();
+  const dpr = window.devicePixelRatio || 1;
+  const cssW = rect.width, cssH = 220;
+  zoomCanvas.style.height = cssH + "px";
+  zoomCanvas.width = cssW * dpr;
+  zoomCanvas.height = cssH * dpr;
+  zoomCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  zoomLayout = { W: cssW, H: cssH };
+}
+
+function drawZoomedEcg() {
+  if (!zoomCtx || !zoomLayout) return;
+  const { W, H } = zoomLayout;
+  const spanMs = Math.min(state.windowMs, 3 * state.cycleLengthMs * state.avRatio);
+  const pxPerMs = W / spanMs;
+  const centerMs = state.timeMs;
+  const startMs = centerMs - spanMs / 2;
+
+  zoomCtx.fillStyle = "#1a0606";
+  zoomCtx.fillRect(0, 0, W, H);
+
+  const smallX = 8, bigX = 40;
+  const smallY = 5.6, bigY = 28;
+  zoomCtx.strokeStyle = "rgba(255, 90, 90, 0.11)";
+  zoomCtx.lineWidth = 0.5;
+  zoomCtx.beginPath();
+  for (let x = 0; x <= W; x += smallX) { zoomCtx.moveTo(x, 0); zoomCtx.lineTo(x, H); }
+  for (let y = 0; y <= H; y += smallY) { zoomCtx.moveTo(0, y); zoomCtx.lineTo(W, y); }
+  zoomCtx.stroke();
+  zoomCtx.strokeStyle = "rgba(255, 90, 90, 0.30)";
+  zoomCtx.lineWidth = 0.9;
+  zoomCtx.beginPath();
+  for (let x = 0; x <= W; x += bigX) { zoomCtx.moveTo(x, 0); zoomCtx.lineTo(x, H); }
+  for (let y = 0; y <= H; y += bigY) { zoomCtx.moveTo(0, y); zoomCtx.lineTo(W, y); }
+  zoomCtx.stroke();
+
+  // Shade each F-wave cycle lightly — so the user can count flutters between QRSs
+  const CL = state.cycleLengthMs;
+  const firstCycle = Math.floor(startMs / CL);
+  const lastCycle = Math.ceil((startMs + spanMs) / CL);
+  for (let i = firstCycle; i <= lastCycle; i++) {
+    const cs = i * CL;
+    const x = (cs - startMs) * pxPerMs;
+    zoomCtx.fillStyle = (i % 2 === 0) ? "rgba(255,234,77,0.04)" : "rgba(255,234,77,0.00)";
+    zoomCtx.fillRect(x, 0, CL * pxPerMs, H);
+  }
+
+  // Trace
+  const baseline = H * 0.58;
+  const pxPerMv = 34;
+  zoomCtx.strokeStyle = "#2bff62";
+  zoomCtx.lineWidth = 1.8;
+  zoomCtx.beginPath();
+  const samples = Math.max(400, Math.floor(W * 2));
+  for (let i = 0; i <= samples; i++) {
+    const t = startMs + (i / samples) * spanMs;
+    const v = leadSignal(zoomLead, t);
+    const px = (i / samples) * W;
+    const py = baseline - v * pxPerMv;
+    if (i === 0) zoomCtx.moveTo(px, py);
+    else zoomCtx.lineTo(px, py);
+  }
+  zoomCtx.stroke();
+
+  const centerX = W / 2;
+  zoomCtx.strokeStyle = "rgba(255, 234, 77, 0.95)";
+  zoomCtx.lineWidth = 2;
+  zoomCtx.beginPath();
+  zoomCtx.moveTo(centerX, 0);
+  zoomCtx.lineTo(centerX, H);
+  zoomCtx.stroke();
+
+  // "Now" dot
+  const vNow = leadSignal(zoomLead, centerMs);
+  const yNow = baseline - vNow * pxPerMv;
+  zoomCtx.fillStyle = "#ffea4d";
+  zoomCtx.beginPath();
+  zoomCtx.arc(centerX, yNow, 4.5, 0, Math.PI * 2);
+  zoomCtx.fill();
+
+  // Labels
+  const fPhase = ((centerMs / CL) % 1 + 1) % 1;
+  zoomCtx.fillStyle = "#ffea4d";
+  zoomCtx.font = "bold 11px 'SF Mono', Consolas, monospace";
+  zoomCtx.textAlign = "left";
+  zoomCtx.fillText(`F-wave phase ${(fPhase*100).toFixed(0)}% · t=${Math.round(centerMs)} ms`, centerX + 8, 14);
+
+  zoomCtx.fillStyle = "#ffd24d";
+  zoomCtx.font = "bold 13px 'SF Mono', Consolas, monospace";
+  zoomCtx.fillText("Lead " + zoomLead, 8, 16);
+
+  zoomCtx.strokeStyle = "rgba(255, 210, 77, 0.20)";
+  zoomCtx.lineWidth = 1;
+  zoomCtx.strokeRect(0.5, 0.5, W - 1, H - 1);
+}
+
+if (zoomCanvas) {
+  let zScrubbing = false;
+  let zScrubStartX = 0, zScrubStartTime = 0;
+  function zPxPerMs() {
+    const spanMs = Math.min(state.windowMs, 3 * state.cycleLengthMs * state.avRatio);
+    return zoomLayout ? zoomLayout.W / spanMs : 1;
+  }
+  function zBeginScrub(clientX) {
+    zScrubbing = true;
+    const rect = zoomCanvas.getBoundingClientRect();
+    zScrubStartX = clientX - rect.left;
+    zScrubStartTime = state.timeMs;
+    state.playing = false;
+    document.getElementById("btn-play").textContent = "▶ Play";
+  }
+  function zMoveScrub(clientX) {
+    if (!zScrubbing) return;
+    const rect = zoomCanvas.getBoundingClientRect();
+    const dx = (clientX - rect.left) - zScrubStartX;
+    state.timeMs = zScrubStartTime + (-dx / zPxPerMs());
+    const w = state.windowMs;
+    state.timeMs = ((state.timeMs % w) + w) % w;
+  }
+  zoomCanvas.addEventListener("mousedown", e => { zBeginScrub(e.clientX); });
+  window.addEventListener("mousemove", e => { if (zScrubbing) zMoveScrub(e.clientX); });
+  window.addEventListener("mouseup", () => { zScrubbing = false; });
+  zoomCanvas.addEventListener("touchstart", e => { zBeginScrub(e.touches[0].clientX); e.preventDefault(); }, {passive:false});
+  zoomCanvas.addEventListener("touchmove",  e => { if (zScrubbing) zMoveScrub(e.touches[0].clientX); e.preventDefault(); }, {passive:false});
+  window.addEventListener("touchend", () => { zScrubbing = false; });
+  zoomCanvas.addEventListener("wheel", e => {
+    e.preventDefault();
+    const step = state.cycleLengthMs * 0.1 * Math.sign(e.deltaY);
+    state.timeMs += step;
+    const w = state.windowMs;
+    state.timeMs = ((state.timeMs % w) + w) % w;
+    state.playing = false;
+    document.getElementById("btn-play").textContent = "▶ Play";
+  }, {passive:false});
+  const leadSel = document.getElementById("zoomed-lead");
+  if (leadSel) leadSel.addEventListener("change", e => { zoomLead = e.target.value; });
+}
+
+/* ============================================================
+   ANIMATION
+   ============================================================ */
+let lastT = performance.now();
+function frame(now) {
+  const dt = now - lastT; lastT = now;
+  if (state.playing) {
+    state.timeMs += dt * state.speed;
+    if (state.timeMs >= state.windowMs) state.timeMs -= state.windowMs;
+  }
+  if (state.currentView === "four-chamber") updateFourChamber();
+  else updateAtrium();
+  drawECG();
+  drawZoomedEcg();
+  requestAnimationFrame(frame);
+}
+
+/* ============================================================
+   INIT
+   ============================================================ */
+function init() {
+  // Fixed windowMs (3000 ms) is set in the state declaration — do not rescale.
+  buildAtrium();
+  buildFourChamber();
+  resizeCanvas();
+  resizeZoomCanvas();
+  requestAnimationFrame(frame);
+}
+window.addEventListener("resize", () => { resizeCanvas(); resizeZoomCanvas(); resizeCartoCanvas(); });
+init();
+</script>
+</body>
+</html>
